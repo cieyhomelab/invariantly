@@ -1,0 +1,89 @@
+# Backward compatibility
+
+Treat the surfaces below as contracts that users, their CI and their tests depend on. Before changing one, check this file; review skills block a change that breaks a surface without following its required path, and implementation skills warn when a change does not comply.
+
+## Versioning: semver
+
+`@invariantly/cli` follows [Semantic Versioning](https://semver.org/).
+
+- **0.0.x (today)** — early release. Any breaking change to a surface below still needs the path in this file, a `contract-change` PR and a note in the release notes; it bumps at least the patch number and should bump the minor once the package reaches 0.1.
+- **0.y.z, y ≥ 1** — a breaking change bumps `y`; a compatible addition bumps `z`.
+- **≥ 1.0.0** — breaking → major; compatible addition → minor; fix → patch.
+- The package version lives in `packages/cli/package.json` and is bumped only with a maintainer's approval.
+
+The **registry format version** (the `version` field) is versioned separately from the package: a CLI release may support several format versions, and a format change never hides inside a patch release.
+
+## Protected surfaces
+
+### 1. Registry format and its `version` field
+
+Files: `schema/invariants.v0.schema.json`, `docs/format.md`, `invariants.yaml`.
+
+- `version` names the format. Today only `0` is valid (`"const": 0`).
+- **Breaking:** removing or renaming a field, making an optional field required, narrowing an allowed value (the `id` pattern `^INV-[0-9]{2,}$`, the `status` or `check` enums), changing the meaning of a field, or changing the `status` default (`proposed`).
+- **Compatible:** adding an optional field, adding a new enum value, relaxing a constraint, clarifying docs without changing meaning.
+- **Required path for a breaking change:**
+  1. Introduce a new format version (`version: 1`) with its own schema file (`schema/invariants.v1.schema.json`); keep the v0 schema file unchanged and published.
+  2. Keep validating `version: 0` registries for at least one minor release, reporting a deprecation note, not a failure.
+  3. Document the migration (old → new field by field) in `docs/format.md`.
+  4. Ship it as a `contract-change` PR with a package version bump per semver.
+- Version 0 is documented as a draft. While the package is 0.0.x, a maintainer may approve a v0 change in place instead of a new version; the PR must say so explicitly, and `docs/format.md` must record it.
+- Rule ids are stable references: an id is never reused or renumbered.
+
+### 2. CLI exit codes
+
+File: `packages/cli/src/index.ts`. Guarded by INV-04.
+
+| Code | Meaning |
+|---|---|
+| `0` | the registry is valid (also `--version`, `--help`) |
+| `1` | the registry is invalid |
+| `2` | usage error or file error (missing file, unknown command, bad flag, no command) |
+
+- **Breaking:** changing any of these meanings, returning `0` for an invalid registry, or reusing `1`/`2` for a new condition.
+- **Compatible:** a new exit code for a genuinely new condition introduced by a new command, documented in the README and `--help`.
+- **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, README and `--help` updated in the same PR, INV-04 and its tests updated with a maintainer's approval.
+
+### 3. `--json` output
+
+File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `packages/cli/src/validate.ts`.
+
+```json
+{ "file": "invariants.yaml", "ok": false, "ruleCount": 2,
+  "problems": [ { "path": "/rules/1/id", "message": "…" } ] }
+```
+
+- stdout carries exactly one JSON document in `--json` mode; exit codes are unchanged by `--json`.
+- **Breaking:** removing or renaming `file`, `ok`, `ruleCount`, `problems`, `path` or `message`; changing their types; changing `path` from a JSON-pointer-like location (empty string for the whole file); adding non-JSON text to stdout.
+- **Compatible:** adding a new optional field to the top level or to a problem.
+- **Not a contract:** the wording of `message` and of human (non-JSON) output. Tools should key on `path` and exit codes, not message text.
+- **Required path:** a new field name instead of changing an old one; removals follow semver with a deprecation note in one release first.
+
+### 4. CLI commands and flags
+
+`invariantly validate [file] [--json]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`.
+
+- **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
+- **Compatible:** new commands or flags that leave existing invocations unchanged.
+
+### 5. Package exports
+
+`packages/cli/package.json` → `exports`:
+
+- `.` → `dist/validate.js`: `validateText(text, schema, file?)`, `validateFile(file, schema)`, types `Result`, `Problem`.
+- `./schema/v0` → `schema/invariants.v0.schema.json`.
+
+- **Breaking:** removing an export path, removing or renaming a function or type, changing a parameter order or a return shape, making `validateText` touch the file system, making `validateFile` write.
+- **Compatible:** new optional parameters at the end, new exports, new optional fields on `Result`/`Problem`.
+
+### 6. Runtime requirements
+
+- Node.js ≥ 22 (`engines`), ESM only (`"type": "module"`).
+- **Breaking:** raising the minimum Node version or dropping ESM entry points — requires a major/minor bump per semver and a README update.
+
+## Process for any change here
+
+1. Label the PR `contract-change`; it needs a human maintainer's approval and is never merged by automation.
+2. State in the PR body which surface changes, whether it is breaking, and the version bump it needs.
+3. Update the docs that describe the surface (`README.md`, `docs/format.md`, `--help`) in the same PR.
+4. Keep the guarding `[INV-NN]` tests green, or change them only together with the rule, with a maintainer's approval.
