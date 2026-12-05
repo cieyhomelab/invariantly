@@ -2,8 +2,8 @@
 
 - Date: 2026-12-05
 - Mode: own (the product exists at 0.0.1 but has no known users yet); Owner: project owner (cieyhomelab maintainer); Pass: full, but drafted without interview answers. The owner asked the session to continue autonomously on assumptions.
-- Evidence basis: one source document, the owner's scenario analysis of 2026-12-05, which records the owner's decisions and beliefs. Also the repository at 0.0.1. There are no interviews, usage data or checked benchmarks. Observations about users: none. The source says an invariant-spec guide with 18 rules was written for AI Gov Cockpit, the planned pilot. It does not record an incident there, or who built the project. Most consequential untested belief: developers working with AI agents have promises silently broken often enough to adopt a tool for it (A01).
-- Coverage: 42 claims — 30 sourced (interview 0, data 0, document 28, product 2, benchmark 0), 0 synthetic, 12 assumed; 3 entries on the collection plan. These are tagged lines: almost every sourced line cites the same owner document, which records decisions, not user evidence.
+- Evidence basis: one source document, the owner's scenario analysis of 2026-12-05, which records the owner's decisions and beliefs. Also the repository at 0.0.1. There are no interviews, usage data or checked benchmarks. Observations about users: none. The 18 rules for AI Gov Cockpit, the planned pilot, were proposed by an AI agent on 2026-12-03 and are to be reviewed by the owner. The spec is a draft and is not implemented yet, and owner decisions T1–T5 on it are pending. No incident is recorded. Most consequential untested belief: developers working with AI agents have promises silently broken often enough to adopt a tool for it (A01).
+- Coverage: 44 claims — 32 sourced (interview 0, data 0, document 29, product 3, benchmark 0), 0 synthetic, 12 assumed; 3 entries on the collection plan. These are tagged lines: almost every sourced line cites the same owner document, which records decisions, not user evidence.
 - Synthetic hypotheses outside Coverage: 0
 - Definition of Ready signed by: not yet signed. Problems and Target group have no user evidence, and D15, Q05 and Q06 are open. Ready for: research, and a manual test of A02 that needs no new code
 - Sources: `.ai/specs/research/decisions/2026-12-05-owner-decisions.md`; `README.md`; `invariants.yaml`; `docs/format.md`; `SECURITY.md`; `packages/cli/package.json`
@@ -12,13 +12,13 @@
 
 The current decision is what goes into 0.1, in what order, and what result would make the owner continue or turn back. The product's form and the 0.1 contents are owner decisions (D01–D14). The build order (D15) is an agent proposal the owner has not confirmed. The source contradicts itself on whether the API-key runner is in 0.1 (Q05).
 
-Who has the problem is not established. The owner believes solo developers working with AI agents are the main group, because "the agent quietly breaks rules" (A01). The only grounding is a hand-written registry of 18 rules for AI Gov Cockpit. No incident, cost or frequency is recorded, and nobody outside the project has been asked (Q01, Q02).
+Who has the problem is not established. The owner believes solo developers working with AI agents are the main group, because "the agent quietly breaks rules" (A01). The only grounding is a draft spec for AI Gov Cockpit with 18 rules, agent-proposed and still to be reviewed by the owner. It is not implemented. No incident, cost or frequency is recorded, and nobody outside the project has been asked (Q01, Q02).
 
-The 0.1 scope is broad: seven commands, two adapters, an agent runner, a local panel, a container sandbox and a GitHub Action (see Scope). The source itself lists "too wide a scope" as a failure scenario, and no time budget is stated (Q06). D15 therefore proposes testing A02 by hand before building anything. The owner would run the installed `claude` on AI Gov Cockpit with the existing registry and markers removed, and compare its proposal with the 18 rules. After that, build `check` and the Action, which need no AI and are useful whatever that test shows, then the agent steps, panel and sandbox. The panel stays in 0.1 (D04).
+The 0.1 scope is broad: eight commands, two adapters, an agent runner, a local panel, a container sandbox and a GitHub Action (see Scope). The source itself lists "too wide a scope" as a failure scenario, and no time budget is stated (Q06). D15 therefore proposes testing A02 by hand before building anything. First the owner reviews the 18 agent-proposed rules (keep, edit or drop) to set a baseline. Then a fresh agent session proposes rules blind, on a copy of AI Gov Cockpit with `truss_approach/` removed, and its proposal is compared with that baseline and with a second model's proposal. After that, build `check` and the Action, which need no AI and are useful whatever that test shows, then the agent steps, panel and sandbox. The panel stays in 0.1 (D04).
 
-The uncertainty most likely to change the plan is whether anyone besides the owner needs this (A01), whether agents can propose rules close to the hand-written ones (A02), and whether other tools already cover the governance layer (A03).
+The uncertainty most likely to change the plan is whether anyone besides the owner needs this (A01), whether agents can propose rules close to the owner-reviewed baseline (A02), and whether other tools already cover the governance layer (A03).
 
-Next: the owner writes down the last real AI Gov Cockpit incident (Q01), runs the manual A02 test (D15 step 0), and speaks with developers outside the project (collection plan).
+Next: the owner writes down the last real case of an agent breaking a rule, in any project (Q01), runs the manual A02 test (D15 steps 0a–0b), and speaks with developers outside the project (collection plan).
 
 ## Vision
 
@@ -34,7 +34,8 @@ Developers who build with AI coding agents can see and approve every change to t
 
 ## Problems, with evidence
 
-- No observed problem is recorded. The starting point is an invariant-spec guide written for AI Gov Cockpit: 18 rules, `invariants.md`, an `@pytest.mark.invariant` marker, `check_invariants.py`, and a `contract-change` label. This shows the method was applied by hand to one project. It does not show what went wrong before it, or that others need it. `[DOCUMENT]` scenario analysis, "starting point", via the decision record
+- No observed problem is recorded. The starting point is an invariant-spec guide for AI Gov Cockpit: 18 rules, `invariants.md`, an `@pytest.mark.invariant` marker, `check_invariants.py`, and a `contract-change` label. `[DOCUMENT]` scenario analysis, "starting point", via the decision record
+- The 18 rules were proposed by an AI agent on 2026-12-03 and are still to be reviewed by the owner. The spec is a draft and is not implemented; owner decisions T1–T5 on it are pending. It therefore shows the method as designed for one project, not as used. It does not show a problem that occurred, or that others need the tool. `[DOCUMENT]` owner correction, 2026-12-05
 - Belief: solo developers working with AI agents find that an agent quietly breaks the rules they set. `[ASSUMPTION]` owner's assessment, axis 4; A01, Q01
 - Belief: teams with human review spend too much effort reading whole diffs to find promise changes. `[ASSUMPTION]` owner's assessment, axis 4; A01
 
@@ -42,6 +43,7 @@ Developers who build with AI coding agents can see and approve every change to t
 
 - What it is: a local tool that keeps a registry of an application's promises, links each to tests, and gates changes to them through a human. See Scope. `[DOCUMENT]` D13, README.md
 - Today it only validates the registry format (`validate`, format v0, exit codes 0/1/2). `[PRODUCT]` README.md, packages/cli/package.json (0.0.1)
+- It is published on npm as `@invariantly/cli`, because npm rejected the unscoped name. The command is still `invariantly`. `[PRODUCT]` packages/cli/package.json (`name`, `bin`); commit 3e3aaeb
 - Claimed difference: other tools generate tests or assertions, while invariantly adds governance. That means a human-readable registry with a source for every rule, a consistency checker, and contract paths with a `contract-change` gate, plus whole-graph and architecture tests. `[ASSUMPTION]` owner's comparison, competitors not checked; A03
 - Complements UI end-to-end tools (for example e2e-inc/e2e) instead of competing with them. `[DOCUMENT]` scenario analysis; README.md "What invariantly is not"
 
@@ -60,7 +62,7 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 ## Scope
 
 - **Now (0.1, owner decision):**
-  - a TypeScript CLI with `init`, `analyze`, `propose`, `generate`, `check`, `serve` and `doctor`;
+  - a TypeScript CLI (npm package `@invariantly/cli`, command `invariantly`) with `init`, `validate`, `analyze`, `propose`, `generate`, `check`, `serve` and `doctor`;
   - the registry per D09;
   - pytest and vitest adapters (R08);
   - the `claude` CLI runner (D10);
@@ -69,7 +71,7 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
   - a GitHub Action that runs `check` without AI (D13);
   - autonomy levels 0–2 under R01.
 
-  Whether the API-key runner is included is open (Q05). The proposed build order is D15.
+  Whether the API-key runner is included is open (Q05; recommended: `claude` only in 0.1, API key in 0.2, owner to confirm). The proposed build order is D15.
 - **Later:** the `review <PR>` guard (level 3); Codex/OpenCode and local-model runners; an e2e adapter; more languages; audit features; a skill or plugin.
 - **Not doing:** see Non-goals.
 
@@ -88,7 +90,7 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 ## Key flows
 
 - Current state: a user writes `invariants.yaml` by hand and runs `invariantly validate`; nothing links rules to tests yet. `[PRODUCT]` README.md
-- Current state (pilot): AI Gov Cockpit has a hand-maintained registry, test markers and checker script. `[DOCUMENT]` scenario analysis, starting point
+- Current state (pilot): AI Gov Cockpit has a draft spec with 18 agent-proposed rules, a planned marker and a planned checker script. Nothing is implemented, and owner decisions T1–T5 are pending. `[DOCUMENT]` owner correction, 2026-12-05
 - Future state, decided: invariantly reads the repository and proposes rules. A human approves them in the panel or in the files, and changes land only as a branch or PR (R01). `[DOCUMENT]` D13, D14
 - Future state, decided: in every PR, CI runs `check` without AI and marks contract changes. `[DOCUMENT]` D13
 - Future state, decided: a generated test is kept only after its self-test fails on a planted violation (R06). `[DOCUMENT]` 0.1 combination, autonomy level 2
@@ -98,9 +100,9 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 | Id | Rule | Applies to | Source | Status | Review by | Required path to change | Owner | Supersedes |
 |---|---|---|---|---|---|---|---|---|
 | R01 | The tool never changes the registry or contract paths on its own; changes land only on a branch / PR approved by a human. | agents, panel, CLI | `[DOCUMENT]` D14 | active | unknown | owner approves a superseding row | project owner | none |
-| R02 | invariantly runs the user's installed, unmodified agent CLI as a subprocess. It never reads, copies or forwards credentials, has no login of its own, and never uses a subscription session in CI. | runners, CI | `[DOCUMENT]` D10; SECURITY.md | active | before every release (provider terms) | owner approves a superseding row | project owner | none |
+| R02 | invariantly runs the user's installed, unmodified agent CLI as a subprocess. It never reads, copies or forwards credentials, has no login of its own, and never uses a subscription session in CI. It never bundles or installs the agent CLI. Default parallelism is 1–2 agents. | runners, CI | `[DOCUMENT]` D10; SECURITY.md | active | before every release (provider terms) | owner approves a superseding row | project owner | none |
 | R03 | CI checks run without any AI call. | `check`, GitHub Action | `[DOCUMENT]` D13; AGENTS.md | active | unknown | owner approves a superseding row | project owner | none |
-| R04 | Repository code runs in a container by default, with only the worktree mounted and no access to agent credentials. The user can opt out per repository after an explicit confirmation. | sandbox | `[DOCUMENT]` D05 | active | unknown | owner approves a superseding row | project owner | none |
+| R04 | Repository code runs in a container by default, with only the worktree mounted, no access to agent credentials, and no network inside the container except during dependency installation. The user can opt out per repository after an explicit confirmation. | sandbox | `[DOCUMENT]` D05 | active | unknown | owner approves a superseding row | project owner | none |
 | R05 | The panel binds only to `127.0.0.1` and requires a one-time token. | panel | `[DOCUMENT]` scenario analysis, "architecture after decisions", panel | active | unknown | owner approves a superseding row | project owner | none |
 | R06 | A generated test is kept only if its self-test catches a planted violation. | `generate` | `[DOCUMENT]` 0.1 combination, autonomy level 2 | active | unknown | owner approves a superseding row | project owner | none |
 | R07 | Rules derived from code get status `to-confirm` until a human approves them. | `propose` | `[DOCUMENT]` scenario analysis, registry format; schema v0 | active | unknown | owner approves a superseding row | project owner | none |
@@ -120,14 +122,14 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 | Id | Date | Decision | Why | Owner | Status | Review by | Required path to change | Source | Supersedes |
 |---|---|---|---|---|---|---|---|---|---|
 | D01–D14 | 2026-12-05 | Product form, language, license, registry format, runner, sandbox, panel in 0.1, no Cezar integration; see the record | see the record (D03 was an accepted analyst recommendation) | project owner | active | D10: before every release; others unknown | owner approves a superseding row | `[DOCUMENT]` `.ai/specs/research/decisions/2026-12-05-owner-decisions.md` | none |
-| D15 | 2026-12-05 | Build order for 0.1: (0) test A02 by hand, without new code; (1) `check`, pytest/vitest marker collection and the GitHub Action, used on the pilot; (2) the `claude` runner with `analyze`/`propose`; (3) `generate` with self-tests; (4) panel and sandbox. Release 0.1 only when all are done (D04 unchanged). | Agent recommendation. Step 0 answers the riskiest product question at almost no cost. Step 1 needs no AI and is useful even if A02 fails. Alternative considered: build all modules in parallel and test A02 only at the pilot. | pending | proposal | when the owner reviews this brief | owner confirms or rejects | `[ASSUMPTION]` agent proposal, not confirmed | none |
+| D15 | 2026-12-05 | Build order for 0.1: (0) test A02 by hand, without new code: (0a) owner review of the 18 agent-proposed rules as the baseline, (0b) a blind run in a fresh session on a copy without `truss_approach/`, repeated with a second model; (1) `check`, pytest/vitest marker collection and the GitHub Action, used on the pilot; (2) the `claude` runner with `analyze`/`propose`; (3) `generate` with self-tests; (4) panel and sandbox. Release 0.1 only when all are done (D04 unchanged). | Agent recommendation. Step 0 answers the riskiest product question at almost no cost. Step 1 needs no AI and is useful even if A02 fails. Alternative considered: build all modules in parallel and test A02 only at the pilot. | pending | proposal | when the owner reviews this brief | owner confirms or rejects | `[ASSUMPTION]` agent proposal, not confirmed | none |
 
 ## Riskiest assumptions
 
 | Id | Assumption | Importance | Evidence today | If false | Smallest test | Owner | By when | Result |
 |---|---|---|---|---|---|---|---|---|
-| A01 | Developers working with AI agents have domain promises silently broken often enough, and at enough cost, to adopt a registry + gate. `[ASSUMPTION]` owner's assessment | high | none recorded; the method was applied by hand to one project | the product has no audience beyond its author; scope should shrink | write down the last real pilot incident (Q01), then ask developers outside the project to describe their last case of an agent breaking an intended rule (collection plan) | project owner | unknown | untested |
-| A02 | Agents can derive, from a documented brownfield repo, a registry close to the hand-written one. `[ASSUMPTION]` owner's pilot hypothesis | high | none | the analyze/propose half of the product does not deliver; `check` + a manual registry remain | D15 step 0. On a copy of AI Gov Cockpit with the existing registry, markers, checker and guide removed, ask the installed `claude` to propose rules. Then compare them with the 18 rules: which ones it found, which it missed, which extra ones are worth keeping. Who judges "close" is open (Q04). | project owner | unknown | untested |
+| A01 | Developers working with AI agents have domain promises silently broken often enough, and at enough cost, to adopt a registry + gate. `[ASSUMPTION]` owner's assessment | high | none recorded; the method exists only as a draft spec for one project, not yet implemented | the product has no audience beyond its author; scope should shrink | write down the last real case, in any project (Q01), then ask developers outside the project to describe their last case of an agent breaking an intended rule (collection plan) | project owner | unknown | untested |
+| A02 | Agents can derive, from a documented repo, a registry close to an owner-reviewed one. `[ASSUMPTION]` owner's pilot hypothesis | high | none. The 18 existing rules are agent-proposed and not yet owner-reviewed, so they are not yet a baseline. | the analyze/propose half of the product does not deliver; `check` + a manual registry remain | D15 step 0. (0a) The owner reviews the 18 agent-proposed rules and marks each keep, edit or drop; the result is the baseline. (0b) In a fresh session, on a copy of AI Gov Cockpit with `truss_approach/` removed, the installed `claude` proposes rules blind. Compare them with the baseline: which it found, which it missed, which extra ones are worth keeping. The 18 rules came from an agent too, so a model of the same family may agree with them for that reason alone. Repeat 0b with a second model and compare. Who judges "close" is open (Q04). | project owner | unknown | untested |
 | A03 | Existing tools do not already provide the governance layer. `[ASSUMPTION]` competitors named but not checked | medium | none | the claimed difference disappears; consider contributing or integrating instead | benchmark check of the five named tools (collection plan) | project owner | unknown | untested |
 | A04 | Users will accept the `contract-change` gate without fatigue. `[ASSUMPTION]` owner's failure scenario 5 | medium | none | gate gets disabled; narrow the default contract paths | count gate stops and overrides during the pilot month | project owner | unknown | untested |
 | A05 | Running the user's signed-in `claude` CLI as a subprocess stays within provider terms and plan limits. `[ASSUMPTION]` owner's reading of code.claude.com legal-and-compliance on 2026-12-05 | high | owner summary only; billing rules for the SDK and `claude -p` on plans changed several times in 2026 (support article 15036540, per the owner) | runner 1 must be dropped for API-key or local models | re-read provider terms and billing rules before every release (R02) | project owner | before every release | untested |
@@ -136,7 +138,7 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 
 ## Kill criteria
 
-The owner's pilot criterion, set on AI Gov Cockpit (stage 1) plus one greenfield project, has two parts. Does the tool reach a registry close to the 18 hand-written rules on its own? Does it catch a real promise change within a month? `[DOCUMENT]` owner decisions, 0.1 combination
+The owner's pilot criterion, set on AI Gov Cockpit (stage 1) plus one greenfield project, has two parts. Does the tool reach on its own a registry close to the 18 rules, which are agent-proposed and still to be reviewed by the owner (the D15 step 0a baseline)? Does it catch a real promise change within a month? `[DOCUMENT]` owner decisions, 0.1 combination
 
 Several points are not decided (Q04):
 
@@ -154,11 +156,11 @@ None. No synthetic walkthrough was run.
 
 | Id | Question | Blocking | Who can answer | Status |
 |---|---|---|---|---|
-| Q01 | What was the last real case in AI Gov Cockpit where an agent broke, or nearly broke, one of the promises? How was it found and what did it cost? Who built the project and wrote its 18 rules? | yes: Problems has no observed basis | project owner | open |
+| Q01 | What was the last real case, in any project, where an agent broke or nearly broke a rule the owner had set? How was it found and what did it cost? (AI Gov Cockpit is not implemented, so it cannot have such a case yet. Its 18 rules were proposed by an agent on 2026-12-03.) | yes: Problems has no observed basis | project owner | open |
 | Q02 | Has anyone outside the project described this problem from their own work? | yes: implementation readiness beyond the pilot | project owner, then developers outside the project | open |
 | Q03 | Does the owner accept the build order in D15? | yes: ordering of 0.1 work | project owner | open |
 | Q04 | For the pilot: what counts as "close" to the 18 rules, and who judges it? From what date is the month counted? Which result means continue, narrow to `check`, or stop? | no for D15 steps 0–1; yes for judging the pilot | project owner | open |
-| Q05 | Is the API-key runner part of 0.1? The 0.1 combination lists it "second", while failure scenario 12 says "one runner at the start". | yes: runner scope of 0.1 | project owner | open |
+| Q05 | Is the API-key runner part of 0.1? The 0.1 combination lists it "second", while failure scenario 12 says "one runner at the start". Recommended (agent proposal): only the `claude` runner in 0.1, the API-key runner in 0.2. The owner has to confirm. | yes: runner scope of 0.1 | project owner | open |
 | Q06 | How much time can go into 0.1, and by when should the pilot start? | yes: whether the full 0.1 scope (D04, D05) fits before the pilot | project owner | open |
 
 ## Definition of Ready addendum (own)
@@ -167,7 +169,7 @@ Problems and Target group have no user evidence. Every claim about users is the 
 
 ## Collection plan
 
-### What happened when an agent broke, or nearly broke, a promise in AI Gov Cockpit?
+### What happened the last time an agent broke, or nearly broke, a rule the owner had set (in any project)?
 
 - What decision or work needs it: Problems (A01, Q01); judging whether the pilot catches the kind of change that matters
 - Who can answer it: project owner
