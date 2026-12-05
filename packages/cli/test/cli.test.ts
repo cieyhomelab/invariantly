@@ -47,6 +47,57 @@ describe("invariantly CLI", () => {
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, ruleCount: 1, problems: [] });
   });
 
+  describe("check", () => {
+    const repo = (registry: string, tests: string) => {
+      const file = write(registry);
+      writeFileSync(join(file, "..", "a.test.ts"), tests);
+      return file;
+    };
+
+    it("[INV-08] exits 0 when every rule has an active test", () => {
+      const r = run("check", repo(valid, `it("[INV-01] holds", () => {});`));
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("1 rule(s), each with an active test");
+    });
+
+    it("[INV-08] exits 1 for a rule without an active test or an unknown marker", () => {
+      const untested = run("check", repo(valid, `it.skip("[INV-01] holds", () => {});`));
+      expect(untested.status).toBe(1);
+      expect(untested.stderr).toContain("INV-01  no active test (1 skipped or todo)");
+
+      const unknown = run("check", repo(valid, `it("[INV-01] a", () => {});\nit("[INV-07] b", () => {});`));
+      expect(unknown.status).toBe(1);
+      expect(unknown.stderr).toContain("a.test.ts:2  marker [INV-07]");
+    });
+
+    it("[INV-08] exits 1 for an invalid registry and reports the validate problems", () => {
+      const r = run("check", repo(`${valid}  - id: INV-01\n    statement: x\n    source: y\n    rationale: z\n`, ""));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("duplicate id INV-01");
+    });
+
+    it("[INV-08] exits 2 for a missing registry, an unknown flag or extra arguments", () => {
+      expect(run("check", "/nonexistent/invariants.yaml").status).toBe(2);
+      expect(run("check", "--frobnicate").status).toBe(2);
+      expect(run("check", "a.yaml", "b.yaml").status).toBe(2);
+    });
+
+    it("[INV-08] prints exactly one JSON document with --json and keeps the exit code", () => {
+      const file = repo(valid, `it("[INV-02] stale", () => {});`);
+      const r = run("check", file, "--json");
+      expect(r.status).toBe(1);
+      expect(JSON.parse(r.stdout)).toMatchObject({
+        ok: false,
+        ruleCount: 1,
+        problems: [],
+        testFileCount: 1,
+        untested: [{ id: "INV-01", path: "/rules/0", skipped: 0 }],
+        unknownMarkers: [{ id: "INV-02", file: "a.test.ts", line: 1, test: "[INV-02] stale", active: true }],
+      });
+      expect(run("check", repo(valid, `it("[INV-01] ok", () => {});`), "--json").status).toBe(0);
+    });
+  });
+
   it("prints the version and help", () => {
     expect(run("--version").stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
     expect(run("--help").status).toBe(0);

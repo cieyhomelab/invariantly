@@ -25,3 +25,5 @@ jobs:
       - run: pnpm test
       - name: Validate invariantly's own registry
         run: pnpm run validate
+      - name: Check every rule has an active test
+        run: pnpm run check

@@ -26,7 +26,11 @@ Version 0 is a draft. It may change before 1.0; every change will bump `version`
 
 ## Linking tests to rules
 
-A test that guards a rule carries its id: `@pytest.mark.invariant("INV-02")` in pytest, `[INV-02]` in the test name in vitest. A later `invariantly check` will fail when a rule has no test or a test names a rule that does not exist.
+A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links vitest tests to rules today and fails when a rule has no active test (skipped and todo tests do not count) or a marker names a rule that does not exist; pytest support is planned.
+
+```bash
+npx @invariantly/cli check [file] [--json]
+```
 
 ## Validating
 

@@ -18,7 +18,7 @@
   "qaGateLabel": "needs-qa",
   "qaReadyLabel": null,
   "humanQaPolicy": {
-    "paths": ["invariants.yaml", "schema/**", "packages/cli/src/validate.ts", ".ai/agentic.config.json"]
+    "paths": ["invariants.yaml", "schema/**", "packages/cli/src/validate.ts", "packages/cli/src/check.ts", ".ai/agentic.config.json"]
   },
   "qaBatch": {},
   "prTriage": { "ciScopeFile": null, "areaLabelPrefix": "ci-area:", "acceptanceLabel": null },
