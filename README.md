@@ -1,6 +1,6 @@
 # invariantly
 
-**Keep your app's promises.** invariantly turns the promises an application makes ("a decision always goes through a human review", "missing data never becomes a low score", "history cannot be changed") into a registry of invariants, ties each one to the tests that check it, and makes sure that a change to a promise always reaches a human.
+**Keep your app's promises.** invariantly turns the promises an application makes ("an order is never shipped before it is paid", "a refund never exceeds what was paid", "the audit log cannot be changed") into a registry of invariants, ties each one to the tests that check it, and makes sure that a change to a promise always reaches a human.
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
@@ -27,15 +27,15 @@ Exit codes: `0` valid, `1` invalid registry, `2` usage or file error.
 version: 0
 rules:
   - id: INV-02
-    statement: Every lifecycle path from submitted to rejected or proceeding contains a review event.
-    source: D36, "AI proposes; people decide"
-    rationale: Someone adds a shortcut transition and the AI effectively starts deciding.
+    statement: Every path through the order lifecycle to shipped passes through payment captured.
+    source: ADR-007, "no shipping on credit"
+    rationale: Someone adds a shortcut transition and goods leave the warehouse unpaid.
     status: approved          # approved | proposed | to-confirm
     check: graph              # example | integration | architecture | graph | property | stateful
-    components: [initiative/lifecycle.py]
+    components: [orders/lifecycle.ts]
 
 contract_paths:               # a change here needs a human (label: contract-change)
-  - initiative/lifecycle.py
+  - orders/lifecycle.ts
   - invariants.yaml
 ```
 

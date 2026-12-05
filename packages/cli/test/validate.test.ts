@@ -10,9 +10,9 @@ const schema = JSON.parse(
 
 const rule = (id: string, extra = "") => `
   - id: ${id}
-    statement: Every path to a decision goes through a human review.
-    source: D36
-    rationale: The AI would decide alone.${extra}`;
+    statement: An order is never shipped before it is paid.
+    source: ADR-007
+    rationale: Goods would leave the warehouse unpaid.${extra}`;
 
 const registry = (...rules: string[]) => `version: 0\nrules:${rules.join("")}\n`;
 
@@ -23,7 +23,7 @@ describe("validate", () => {
   });
 
   it("accepts every optional field", () => {
-    const text = `${registry(rule("INV-01", "\n    status: to-confirm\n    check: graph\n    components: [initiative/lifecycle.py]"))}contract_paths: ["packages/rules/**"]\n`;
+    const text = `${registry(rule("INV-01", "\n    status: to-confirm\n    check: graph\n    components: [orders/lifecycle.ts]"))}contract_paths: ["orders/**"]\n`;
     expect(validateText(text, schema).ok).toBe(true);
   });
 

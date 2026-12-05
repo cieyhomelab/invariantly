@@ -18,9 +18,9 @@ const write = (text: string) => {
 const valid = `version: 0
 rules:
   - id: INV-01
-    statement: A decision is never made without a human review.
-    source: D36
-    rationale: The AI would decide alone.
+    statement: An order is never shipped before it is paid.
+    source: ADR-007
+    rationale: Goods would leave the warehouse unpaid.
 `;
 
 describe("invariantly CLI", () => {
