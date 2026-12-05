@@ -34,7 +34,7 @@ Developers who build with AI coding agents can see and approve every change to t
 
 ## Problems, with evidence
 
-- No observed problem is recorded. The starting point is an invariant-spec guide for AI Gov Cockpit: 18 rules, `invariants.md`, an `@pytest.mark.invariant` marker, `check_invariants.py`, and a `contract-change` label. `[DOCUMENT]` scenario analysis, "starting point", via the decision record
+- No observed problem is recorded. The starting point is an invariant-spec guide for AI Gov Cockpit with 18 rules. It describes a planned registry (`invariants.md`), a planned `@pytest.mark.invariant` marker, a planned `check_invariants.py` checker and a planned `contract-change` label; none of them is implemented. `[DOCUMENT]` scenario analysis, "starting point", via the decision record
 - The 18 rules were proposed by an AI agent on 2026-12-03 and are still to be reviewed by the owner. The registry spec is a draft and is not implemented; owner decisions T1–T5 on it are pending. It therefore shows the method as designed for one project, not as used. It does not show a problem that occurred, or that others need the tool. `[DOCUMENT]` owner correction, 2026-12-05
 - Belief: solo developers working with AI agents find that an agent quietly breaks the rules they set. `[ASSUMPTION]` owner's assessment, axis 4; A01, Q01
 - Belief: teams with human review spend too much effort reading whole diffs to find promise changes. `[ASSUMPTION]` owner's assessment, axis 4; A01
@@ -160,7 +160,7 @@ None. No synthetic walkthrough was run.
 | Q01 | What was the last real case, in AI Gov Cockpit or any other project, where an agent broke or nearly broke an intended promise, even without a registry? How was it found and what did it cost? | yes: Problems has no observed basis | project owner | open |
 | Q02 | Has anyone outside the project described this problem from their own work? | yes: implementation readiness beyond the pilot | project owner, then developers outside the project | open |
 | Q03 | Does the owner accept the build order in D15? | yes: ordering of 0.1 work | project owner | open |
-| Q04 | For the pilot: what counts as "close" to the 18 rules, and who judges it? From what date is the month counted? Which result means continue, narrow to `check`, or stop? | no for D15 steps 0–1; yes for judging the pilot | project owner | open |
+| Q04 | For the pilot: what counts as "close" to the owner-reviewed baseline (D15 step 0a), and who judges it? From what date is the month counted? Which result means continue, narrow to `check`, or stop? | no for D15 steps 0–1; yes for judging the pilot | project owner | open |
 | Q05 | Is the API-key runner part of 0.1? The 0.1 combination lists it "second", while failure scenario 12 says "one runner at the start". Recommended (agent proposal): only the `claude` runner in 0.1, the API-key runner in 0.2. The owner has to confirm. | yes: runner scope of 0.1 | project owner | open |
 | Q06 | How much time can go into 0.1, and by when should the pilot start? | yes: whether the full 0.1 scope (D04, D05) fits before the pilot | project owner | open |
 
@@ -190,6 +190,12 @@ Problems and Target group have no user evidence. Every claim about users is the 
 
 - What decision or work needs it: the claimed difference (A03)
 - Who can answer it: project owner or a contributor, from the tools' public pages and repositories
-- How: one benchmark check each for Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog Ephyra, Khwand GitHub App, Code-Augur
+- How: one benchmark check each for Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog Ephyra, Khwand GitHub App, Code-Augur. Starting links:
+  - https://www.anthropic.com/research/property-based-testing
+  - https://neurips.cc/virtual/2026/171477
+  - https://www.datadoghq.com/blog/ai/agentic-property-based-testing-with-ephyra
+  - https://arxiv.org/html/2606.18619
+  - Khwand: an article on dev.to (exact URL not recorded)
+- Status so far: test generation confirmed in chat 2026-12-05; governance layer not checked. No benchmark check file has been written yet, so A03 stays untested.
 - Owner and by when: project owner; unknown
 - Template: `.ai/specs/research/templates/benchmark-check.md`
