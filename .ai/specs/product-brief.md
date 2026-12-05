@@ -50,7 +50,7 @@ Developers who build with AI coding agents can see and approve every change to t
 | reference | what it does well | where it falls short for our users | checked on | link |
 |---|---|---|---|---|
 
-Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog Ephyra, Khwand GitHub App and Code-Augur without links or check dates. See the collection plan.
+Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog Ephyra, Khwand GitHub App and Code-Augur links in the collection plan; not yet checked. See the collection plan.
 
 ## Goals and success criteria
 
@@ -195,7 +195,7 @@ Problems and Target group have no user evidence. Every claim about users is the 
   - https://neurips.cc/virtual/2026/171477
   - https://www.datadoghq.com/blog/ai/agentic-property-based-testing-with-ephyra
   - https://arxiv.org/html/2606.18619
-  - Khwand: an article on dev.to (exact URL not recorded)
+  - Khwand: https://dev.to/fahadhafeeezofficial/i-built-a-github-app-that-auto-generates-adversarial-tests-for-ai-written-code-heres-how-it-works-3371
 - Status so far: test generation confirmed in chat 2026-12-05; governance layer not checked. No benchmark check file has been written yet, so A03 stays untested.
 - Owner and by when: project owner; unknown
 - Template: `.ai/specs/research/templates/benchmark-check.md`
