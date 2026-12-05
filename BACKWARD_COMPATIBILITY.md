@@ -32,13 +32,13 @@ Files: `schema/invariants.v0.schema.json`, `docs/format.md`, `invariants.yaml`.
 
 ### 2. CLI exit codes
 
-File: `packages/cli/src/index.ts`. Guarded by INV-04.
+File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`) and INV-08 (`check`).
 
-| Code | Meaning |
-|---|---|
-| `0` | the registry is valid (also `--version`, `--help`) |
-| `1` | the registry is invalid |
-| `2` | usage error or file error (missing file, unknown command, bad flag, no command) |
+| Code | `validate` | `check` |
+|---|---|---|
+| `0` | the registry is valid (also `--version`, `--help`) | the registry is valid, every rule has an active test and every marker names a rule |
+| `1` | the registry is invalid | the registry is invalid, a rule has no active test, or a marker names an unknown rule |
+| `2` | usage error or file error (missing file, unknown command, bad flag, no command) | the same |
 
 - **Breaking:** changing any of these meanings, returning `0` for an invalid registry, or reusing `1`/`2` for a new condition.
 - **Compatible:** a new exit code for a genuinely new condition introduced by a new command, documented in the README and `--help`.
@@ -56,12 +56,13 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 - stdout carries exactly one JSON document in `--json` mode; exit codes are unchanged by `--json`.
 - **Breaking:** removing or renaming `file`, `ok`, `ruleCount`, `problems`, `path` or `message`; changing their types; changing `path` from a JSON-pointer-like location (empty string for the whole file); adding non-JSON text to stdout.
 - **Compatible:** adding a new optional field to the top level or to a problem.
+- `check --json` prints the same four fields, computed exactly as `validate` computes them, plus `testFileCount` (number), `untested[]` (`id`, `path` — a JSON-pointer-like location such as `/rules/3` — and `skipped`), `unknownMarkers[]` and `links[]` (`id`, `file` relative to the registry's directory with `/` separators, `line`, `test`, `active`). When the registry is invalid, `untested`, `unknownMarkers` and `links` are empty and `testFileCount` is `0`.
 - **Not a contract:** the wording of `message` and of human (non-JSON) output. Tools should key on `path` and exit codes, not message text.
 - **Required path:** a new field name instead of changing an old one; removals follow semver with a deprecation note in one release first.
 
 ### 4. CLI commands and flags
 
-`invariantly validate [file] [--json]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`.
+`invariantly validate [file] [--json]`, `invariantly check [file] [--json]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`. `check` scans `*.test.*` / `*.spec.*` files under the registry's directory; narrowing that set (fewer extensions, more skipped directories) is breaking, widening it is compatible.
 
 - **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
 - **Compatible:** new commands or flags that leave existing invocations unchanged.

@@ -7,6 +7,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 | When the task involves… | Read first | Key rules |
 |---|---|---|
 | change validation behavior, error messages, duplicate-id or required-field checks | `packages/cli/src/validate.ts` | contract path; keep INV-01, INV-02, INV-03 green; never write to disk |
+| change how `check` finds tests, reads markers or reports | `packages/cli/src/check.ts` | contract path; keep INV-05..INV-08 green; read-only, never run scanned code, no network |
 | add a CLI command or flag, change exit codes or `--json` output | `packages/cli/src/index.ts` | exit codes 0/1/2 are a contract (INV-04); ask first |
 | change the registry format, add or rename a field | `schema/invariants.v0.schema.json`, `docs/format.md` | contract path; bump `version` for any change; update both files together |
 | add, edit or retire a rule of this repo | `invariants.yaml` | contract path; never reuse an id; link a `[INV-NN]` test |
@@ -17,10 +18,10 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 
 ## Always
 
-1. **MUST treat `invariants.yaml`, `schema/**` and `packages/cli/src/validate.ts` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
+1. **MUST treat `invariants.yaml`, `schema/**`, `packages/cli/src/validate.ts` and `packages/cli/src/check.ts` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
 2. **MUST name every test that guards a rule with its id in brackets**, e.g. `it("[INV-02] reports every missing required field", …)` — the planned `invariantly check` links tests to rules by this marker.
 3. **MUST keep `validateText` free of file-system access and `validateFile` read-only** — INV-03 promises that validation never writes, moves or deletes a file.
-4. **MUST return exit code `0` only for a valid registry, `1` for an invalid one, `2` for usage or file errors** — CI depends on it (INV-04).
+4. **MUST return exit code `0` only for a valid registry, `1` for an invalid one, `2` for usage or file errors** — CI depends on it (INV-04); `check` also returns `1` for a rule without an active test or an unknown marker (INV-08).
 5. **MUST report every problem in one run** — keep Ajv's `allErrors: true` and the duplicate-id pass, so INV-01 and INV-02 hold.
 6. **MUST change `schema/invariants.v0.schema.json` and `docs/format.md` together** — the schema is the machine definition, the doc explains it; they must not disagree.
 7. **MUST edit the root `README.md`, `LICENSE`, `NOTICE` and `schema/`** — `copy-assets.mjs` copies them into `packages/cli/` at build time.
@@ -51,6 +52,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 pnpm install --frozen-lockfile
 pnpm test                                   # builds packages/cli, then runs vitest
 pnpm run validate                           # validates this repo's own invariants.yaml
+pnpm run check                              # every rule here has an active [INV-NN] test
 pnpm --filter @invariantly/cli test -t INV-04   # only the tests guarding one rule
 ```
 
@@ -80,6 +82,7 @@ invariants.yaml              this repo's own rules (dogfooding)
 packages/cli/
   src/index.ts               CLI: argument parsing, output, exit codes
   src/validate.ts            validation library (package export)
+  src/check.ts               test-to-rule linking for `check` (not exported)
   scripts/copy-assets.mjs    copies root files into the package at build
   test/                      vitest; cli.test.ts runs dist/index.js
   dist/, schema/ …           generated, gitignored
