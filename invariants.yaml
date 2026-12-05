@@ -31,6 +31,37 @@ rules:
     check: integration
     components: [packages/cli/src/index.ts]
 
+  # INV-05 to INV-08 guard `invariantly check` (issue #13, E02-S01). They stay
+  # `proposed` until the [INV-NN] tests that guard them land with #13.
+  - id: INV-05
+    statement: "`invariantly check` only reads: it never writes, moves or deletes a file, and never runs the repository's tests or code."
+    source: "Issue #13 (E02-S01); product brief D13, R01"
+    rationale: A checker that ran repository code would execute untrusted code in CI, and one that wrote files could quietly change the promises it is meant to guard.
+    status: proposed
+    check: example
+    components: [packages/cli/src/index.ts]
+  - id: INV-06
+    statement: "`invariantly check` makes no network call and no AI call."
+    source: "Product brief R03 (CI checks run without any AI call); D13"
+    rationale: CI must stay deterministic and free of credentials; a network or AI call would make the gate flaky, costly and a channel for leaking repository content.
+    status: proposed
+    check: architecture
+    components: [packages/cli/src/index.ts]
+  - id: INV-07
+    statement: "`invariantly check` reports, in one run, every rule without an active guarding test (a skipped or todo test does not count) and every test marker that names a rule not in the registry."
+    source: "docs/format.md (Linking tests to rules); issue #13 (E02-S01)"
+    rationale: A skipped test looks like coverage while guarding nothing, and a marker pointing at a missing rule hides a renamed or retired promise.
+    status: proposed
+    check: example
+    components: [packages/cli/src/index.ts]
+  - id: INV-08
+    statement: "`invariantly check` exits 0 only when the registry is valid, every rule has an active test and every marker names an existing rule; 1 when any of these fails; 2 for usage or file errors."
+    source: "BACKWARD_COMPATIBILITY.md (exit codes); issue #13 (E02-S01)"
+    rationale: CI relies on the exit code; a zero while a rule has no test would let an unguarded promise merge.
+    status: proposed
+    check: integration
+    components: [packages/cli/src/index.ts]
+
 contract_paths:
   - invariants.yaml
   - schema/**
