@@ -1,0 +1,50 @@
+# D01–D14 — Owner decisions on invariantly's form and 0.1 scope
+
+- Date, owner: 2026-12-05, project owner (cieyhomelab maintainer)
+- Origin: the owner's scenario analysis "invariantly — narzędzie open source do testów niezmienników: analiza scenariuszy" (Polish, dated 2026-12-05), supplied as an attachment to the om-discover session of 2026-12-05. The attachment lives outside the repository; this record carries the decisions it states. The owner then asked the session to continue autonomously on assumptions, without further interview answers.
+- Status: active (each item below was stated as an owner decision in the source, unless marked otherwise)
+
+## Decisions as stated by the owner
+
+| Id | Decision |
+|---|---|
+| D01 | invariantly is an open-source product for other people. |
+| D02 | It runs locally, the way Cezar or the Claude CLI do. No hosted service. |
+| D03 | Implementation language: TypeScript (owner asked for the best extensible option; this was the analyst's recommendation, accepted). |
+| D04 | A local web panel is part of version 0.1. |
+| D05 | Repository code runs in a container sandbox by default, with a per-repository opt-out ("I trust this repo"). |
+| D06 | Further analysis (brief, specification) uses the Open Mercato skills. |
+| D07 | Name: invariantly. License: Apache-2.0. |
+| D08 | Hypothesis (MPL-2.0) is added to a user's repository only after consent at `init`; the consent is stored in configuration. |
+| D09 | Registry format: `invariants.yaml` + JSON Schema + generated `INVARIANTS.md`. |
+| D10 | Agents run through the user's installed, unmodified, signed-in coding-agent CLI (`claude` first; later `codex` / `opencode`). invariantly never handles credentials and never uses the subscription session in CI. |
+| D11 | No integration with Cezar; invariantly works standalone. Owner's reason: Cezar uses e2e (e2e-inc/e2e, TesterArmy) for testing. |
+| D12 | Repository `cieyhomelab/invariantly` (public). |
+| D13 | Product form: local CLI + panel on `127.0.0.1`; GitHub Action only as a deterministic checker without AI. Rejected: hosted GitHub App (cost, trust in others' code, maintenance), self-hosted app (entry barrier), Cezar workflow (D11). A skill/plugin for agents is an optional later add-on. |
+| D14 | The tool never changes the registry or the contract paths on its own; changes land only on a branch / in a PR approved by a human. |
+
+## Recommendation in the source accepted as the 0.1 combination
+
+The source ends with a "recommended combination for 0.1" and states "no open product decisions at this stage". It is recorded here as the owner's intended direction:
+
+- Test adapters: `pytest` (+ Hypothesis on consent) and `vitest` (+ fast-check).
+- AI: `claude` CLI runner on the user's session first; API-key runner second; later Codex / OpenCode and local models.
+- Autonomy levels 0–2 (report; PR with registry and checker; PR with new tests, each with a mandatory self-test). Level 3 (PR guard) is a second version; level 4 (auto-repair) deferred / never by default.
+- Target: domain logic (states, roles, permissions, history) in Python/TS; brownfield with documentation first, then greenfield with a specification.
+- Deferred: auto-repair, more languages, e2e adapter, audit features, skill as a separate product, hosted version.
+- Pilot: AI Gov Cockpit (stage 1) + one greenfield project. The source does not say who built AI Gov Cockpit or wrote its 18 rules; it says the invariant-spec guide artefact was written for it. Criterion: does the tool reach on its own a registry close to the 18 hand-written rules, and does it catch a real promise change within a month.
+
+## Beliefs in the source (not decisions, not evidence)
+
+- Main user group: solo developers working with AI agents whose pain is "the agent quietly breaks rules"; also teams with human review, autonomous agent pipelines, open-source maintainers flooded by AI PRs, regulated companies (later). These are the owner's assessments; no accounts from such users are included.
+- Differentiator versus agentic property-based-testing tools (Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog Ephyra, Khwand GitHub App, Code-Augur): a human-readable governance layer (registry with a source per rule, consistency checker, contract paths with `contract-change`, whole-graph and architecture tests). Named without links or check dates.
+- Claude Code usage rules were summarised from code.claude.com/docs/en/legal-and-compliance as of 2026-12-05; the owner notes they changed several times in 2026 and must be rechecked before every release.
+
+## Consequences, and what would make us revisit
+
+- Stated in the source: provider rules for Claude Code must be rechecked before every release; if rules or plan limits change, the API-key runner and local models are the prepared alternatives (failure scenarios 9–10).
+- Added by the discovery session, not by the owner: D04/D05 may deserve a review if the pilot shows the deterministic checker alone delivers the value while the panel and sandbox delay a first release (see the brief, Q06).
+
+## Note on the source's internal tension
+
+The 0.1 combination lists the API-key runner "second", while failure scenario 12 says "one runner at the start". Whether the API-key runner is in 0.1 is open (brief Q05).
