@@ -5,20 +5,20 @@
 - Evidence basis: one source document, the owner's scenario analysis of 2026-12-05, which records the owner's decisions and beliefs. Also the repository at 0.0.1. There are no interviews, usage data or checked benchmarks. Observations about users: none. The 18 rules for Pilot A, the planned pilot, were proposed by an AI agent on 2026-12-03 and are to be reviewed by the owner. Pilot A is a private project; its name and details are kept outside this repository. The registry spec is a draft and is not implemented yet, and owner decisions T1–T5 on it are pending. Its promises already exist in its README and decision records. No incident is recorded. Most consequential untested belief: developers working with AI agents have promises silently broken often enough to adopt a tool for it (A01).
 - Coverage: 45 claims — 33 sourced (interview 0, data 0, document 30, product 3, benchmark 0), 0 synthetic, 12 assumed; 3 entries on the collection plan. These are tagged lines: almost every sourced line cites the same owner document, which records decisions, not user evidence.
 - Synthetic hypotheses outside Coverage: 0
-- Definition of Ready signed by: not yet signed. Problems and Target group have no user evidence, and D15, Q05 and Q06 are open. Ready for: research, and a manual test of A02 that needs no new code
+- Definition of Ready signed by: not yet signed for the whole 0.1. Problems and Target group beyond the owner's own pilot have no user evidence (A01). Q03–Q06 were answered by the owner on 2026-12-05 (D15–D18). Ready for: research (#6–#11), the manual A02 test, and D15 step 1 (`check`, marker collection, GitHub Action) for the owner's own pilot. Steps 2–4 wait for the A02 result (#11).
 - Sources: `.ai/specs/research/decisions/2026-12-05-owner-decisions.md`; `README.md`; `invariants.yaml`; `docs/format.md`; `SECURITY.md`; `packages/cli/package.json`
 
 ## Decision summary
 
-The current decision is what goes into 0.1, in what order, and what result would make the owner continue or turn back. The product's form and the 0.1 contents are owner decisions (D01–D14). The build order (D15) is an agent proposal the owner has not confirmed. The source contradicts itself on whether the API-key runner is in 0.1 (Q05).
+The current decision is what goes into 0.1, in what order, and what result would make the owner continue or turn back. The product's form and the 0.1 contents are owner decisions (D01–D14). The owner confirmed the build order on 2026-12-05 (D15), with step 1 starting now in parallel with the A02 test. Only the `claude` runner is in 0.1; the API-key runner moves to 0.2 (D16). The budget is 1–2 days a week (D17), and the A02 result has a decision rule (D18).
 
 Who has the problem is not established. The owner believes solo developers working with AI agents are the main group, because "the agent quietly breaks rules" (A01). The only grounding is a draft spec for Pilot A with 18 rules, agent-proposed and still to be reviewed by the owner. The registry is not implemented. No incident, cost or frequency is recorded, and nobody outside the project has been asked (Q01, Q02).
 
-The 0.1 scope is broad: eight commands, two adapters, an agent runner, a local panel, a container sandbox and a GitHub Action (see Scope). The source itself lists "too wide a scope" as a failure scenario, and no time budget is stated (Q06). D15 therefore proposes testing A02 by hand before building anything. First the owner reviews the 18 agent-proposed rules (keep, edit or drop) to set a baseline. Then a fresh agent session proposes rules blind, on a copy of Pilot A with the existing invariant spec removed, and its proposal is compared with that baseline and with a second model's proposal. After that, build `check` and the Action, which need no AI and are useful whatever that test shows, then the agent steps, panel and sandbox. The panel stays in 0.1 (D04).
+The 0.1 scope is broad: eight commands, two adapters, an agent runner, a local panel, a container sandbox and a GitHub Action (see Scope). The source itself lists "too wide a scope" as a failure scenario, and the time budget is 1–2 days a week (D17). D15 therefore tests A02 by hand before building any AI step. First the owner reviews the 18 agent-proposed rules (keep, edit or drop) to set a baseline. Then a fresh agent session proposes rules blind, on a copy of Pilot A with the existing invariant spec removed, and its proposal is compared with that baseline and with a second model's proposal. In parallel, `check` and the Action are built now (D15 step 1), because they need no AI and are useful whatever that test shows. The agent steps, panel and sandbox follow in order, and wait for the A02 result: below 40% of baseline rules found, 0.1 narrows to `check` and a manual registry (D18). The panel stays in 0.1 unless D18 narrows it (D04).
 
 The uncertainty most likely to change the plan is whether anyone besides the owner needs this (A01), whether agents can propose rules close to the owner-reviewed baseline (A02), and whether other tools already cover the governance layer (A03).
 
-Next: the owner writes down the last real case, in Pilot A or any other project, where an agent broke or nearly broke an intended promise, even without a registry (Q01), runs the manual A02 test (D15 steps 0a–0b), and speaks with developers outside the project (collection plan).
+Next: the owner writes down the last real case, in Pilot A or any other project, where an agent broke or nearly broke an intended promise, even without a registry (Q01), runs the manual A02 test (D15 steps 0a–0b), and speaks with developers outside the project (collection plan); research tasks #6–#11. Step 1 is built in parallel.
 
 ## Vision
 
@@ -71,8 +71,8 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
   - a GitHub Action that runs `check` without AI (D13);
   - autonomy levels 0–2 under R01.
 
-  Whether the API-key runner is included is open (Q05; recommended: `claude` only in 0.1, API key in 0.2, owner to confirm). The proposed build order is D15.
-- **Later:** the `review <PR>` guard (level 3); Codex/OpenCode and local-model runners; an e2e adapter; more languages; audit features; a skill or plugin.
+  Only the `claude` runner is in 0.1 (D16). Build order: D15 — step 1 (`check`, marker collection, the Action) starts now, in parallel with the A02 test; steps 2–4 wait for the A02 result and may be dropped from 0.1 under D18.
+- **Later:** the API-key runner (0.2, D16); the `review <PR>` guard (level 3); Codex/OpenCode and local-model runners; an e2e adapter; more languages; audit features; a skill or plugin.
 - **Not doing:** see Non-goals.
 
 ## Domain glossary
@@ -123,7 +123,10 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 | Id | Date | Decision | Why | Owner | Status | Review by | Required path to change | Source | Supersedes |
 |---|---|---|---|---|---|---|---|---|---|
 | D01–D14 | 2026-12-05 | Product form, language, license, registry format, runner, sandbox, panel in 0.1, no Cezar integration; see the record | see the record (D03 was an accepted analyst recommendation) | project owner | active | D10: before every release; others unknown | owner approves a superseding row | `[DOCUMENT]` `.ai/specs/research/decisions/2026-12-05-owner-decisions.md` | none |
-| D15 | 2026-12-05 | Build order for 0.1: (0) test A02 by hand, without new code: (0a) owner review of the 18 agent-proposed rules as the baseline, (0b) a blind run in a fresh session on a copy without the existing invariant spec, repeated with a second model; (1) `check`, pytest/vitest marker collection and the GitHub Action, used on the pilot; (2) the `claude` runner with `analyze`/`propose`; (3) `generate` with self-tests; (4) panel and sandbox. Release 0.1 only when all are done (D04 unchanged). | Agent recommendation. Step 0 answers the riskiest product question at almost no cost. Step 1 needs no AI and is useful even if A02 fails. Alternative considered: build all modules in parallel and test A02 only at the pilot. | pending | proposal | when the owner reviews this brief | owner confirms or rejects | `[ASSUMPTION]` agent proposal, not confirmed | none |
+| D15 | 2026-12-05 | Build order for 0.1: (0) test A02 by hand, without new code: (0a) owner review of the 18 agent-proposed rules as the baseline, (0b) a blind run in a fresh session on a copy without the existing invariant spec, repeated with a second model; (1) `check`, pytest/vitest marker collection and the GitHub Action, used on the pilot — **started now, in parallel with step 0**; (2) the `claude` runner with `analyze`/`propose`; (3) `generate` with self-tests; (4) panel and sandbox. Steps 2–4 follow in this order. Release 0.1 only when all are done (D04 unchanged), unless D18 narrows 0.1. | Step 0 answers the riskiest product question at almost no cost. Step 1 needs no AI and is useful whatever A02 shows, so the owner starts it at once. | project owner | active | when the A02 result (#11) is in | owner approves a superseding row | `[DOCUMENT]` owner answer to Q03, 2026-12-05, in the decision record | the 2026-12-05 agent proposal of D15 |
+| D16 | 2026-12-05 | Only the `claude` CLI runner is in 0.1; the API-key runner moves to 0.2. | One runner at the start (failure scenario 12); resolves Q05. | project owner | active | before every release (with R02) | owner approves a superseding row | `[DOCUMENT]` owner answer to Q05, 2026-12-05 | none |
+| D17 | 2026-12-05 | Time budget 1–2 days a week. Pilot start: the day step 1 runs in Pilot A's CI *(proposed; the owner may set a date)*. | Resolves Q06. | project owner | active (pilot start: proposal) | when step 1 is done | owner approves a superseding row | `[DOCUMENT]` owner answer to Q06, 2026-12-05 | none |
+| D18 | 2026-12-05 | The A02 result is judged by the owner against the owner-reviewed baseline (E01-T04, #10), matching rules by meaning. Continue: ≥70% of baseline rules found and ≤30% of proposals noise. 40–69%: one more propose-prompt iteration, then one re-test *(proposed)*. <40%: narrow 0.1 to `check` + manual registry; drop `analyze`/`propose`/`generate` from 0.1. The month for catching a real promise change counts from the pilot start; no `contract-change` event in it means "not yet observed", not failure *(proposed)*. | Resolves Q04. | project owner | active (marked parts: proposal) | when #11 is closed | owner approves a superseding row | `[DOCUMENT]` owner answer to Q04, 2026-12-05 | none |
 
 ## Riskiest assumptions
 
@@ -141,11 +144,7 @@ Deferred: the owner named Anthropic/MATS agentic PBT, Spec-Driven PBT, Datadog E
 
 The owner's pilot criterion, set on Pilot A (stage 1) plus one greenfield project, has two parts. Does the tool reach on its own a registry close to the 18 rules, which are agent-proposed and still to be reviewed by the owner (the D15 step 0a baseline)? Does it catch a real promise change within a month? `[DOCUMENT]` owner decisions, 0.1 combination
 
-Several points are not decided (Q04):
-
-- what "close" means and who judges it;
-- when the month starts;
-- which result means stopping, and which means narrowing to the deterministic checker.
+The owner set the decision rule on 2026-12-05 (D18): the owner judges against the owner-reviewed baseline, matching by meaning. At least 70% of baseline rules found with at most 30% noise means continue; 40–69% means one more prompt iteration and one re-test *(proposed)*; below 40% means 0.1 narrows to `check` and a manual registry. The month counts from the pilot start (D17); a month without a `contract-change` event is "not yet observed", not failure *(proposed)*.
 
 No criterion exists for adoption by others.
 
@@ -157,16 +156,16 @@ None. No synthetic walkthrough was run.
 
 | Id | Question | Blocking | Who can answer | Status |
 |---|---|---|---|---|
-| Q01 | What was the last real case, in Pilot A or any other project, where an agent broke or nearly broke an intended promise, even without a registry? How was it found and what did it cost? | yes: Problems has no observed basis | project owner | open |
-| Q02 | Has anyone outside the project described this problem from their own work? | yes: implementation readiness beyond the pilot | project owner, then developers outside the project | open |
-| Q03 | Does the owner accept the build order in D15? | yes: ordering of 0.1 work | project owner | open |
-| Q04 | For the pilot: what counts as "close" to the owner-reviewed baseline (D15 step 0a), and who judges it? From what date is the month counted? Which result means continue, narrow to `check`, or stop? | no for D15 steps 0–1; yes for judging the pilot | project owner | open |
-| Q05 | Is the API-key runner part of 0.1? The 0.1 combination lists it "second", while failure scenario 12 says "one runner at the start". Recommended (agent proposal): only the `claude` runner in 0.1, the API-key runner in 0.2. The owner has to confirm. | yes: runner scope of 0.1 | project owner | open |
-| Q06 | How much time can go into 0.1, and by when should the pilot start? | yes: whether the full 0.1 scope (D04, D05) fits before the pilot | project owner | open |
+| Q01 | What was the last real case, in Pilot A or any other project, where an agent broke or nearly broke an intended promise, even without a registry? How was it found and what did it cost? | yes: Problems has no observed basis | project owner | open; tracked in #7 |
+| Q02 | Has anyone outside the project described this problem from their own work? | yes: implementation readiness beyond the pilot | project owner, then developers outside the project | open; tracked in #8 |
+| Q03 | Does the owner accept the build order in D15? | yes: ordering of 0.1 work | project owner | answered 2026-12-05: D15 confirmed with step 1 in parallel |
+| Q04 | For the pilot: what counts as "close" to the owner-reviewed baseline (D15 step 0a), and who judges it? From what date is the month counted? Which result means continue, narrow to `check`, or stop? | no for D15 steps 0–1; yes for judging the pilot | project owner | answered 2026-12-05: D18 (two parts proposed) |
+| Q05 | Is the API-key runner part of 0.1? The 0.1 combination lists it "second", while failure scenario 12 says "one runner at the start". Recommended (agent proposal): only the `claude` runner in 0.1, the API-key runner in 0.2. The owner has to confirm. | yes: runner scope of 0.1 | project owner | answered 2026-12-05: D16, `claude` only in 0.1 |
+| Q06 | How much time can go into 0.1, and by when should the pilot start? | yes: whether the full 0.1 scope (D04, D05) fits before the pilot | project owner | answered 2026-12-05: D17, 1–2 days a week; pilot start proposed |
 
 ## Definition of Ready addendum (own)
 
-Problems and Target group have no user evidence. Every claim about users is the owner's belief (A01). D01–D14 and R01–R08 are owner decisions from the source document, and that acceptance does not test the beliefs behind them. D15, Q05 and Q06 are open. The brief is ready for research (Q01, Q02, collection plan) and for the manual A02 test (D15 step 0), which needs no new code. Implementation planning of the full 0.1 is not ready. The deterministic `check` work follows from active decisions D09 and D13 and the existing format. The owner can choose to start it, but its order relative to the rest is the open D15.
+Problems and Target group have no user evidence. Every claim about users is the owner's belief (A01). D01–D14 and R01–R08 are owner decisions from the source document, and that acceptance does not test the beliefs behind them. On 2026-12-05 the owner answered Q03–Q06 (D15–D18). The brief is ready for research (#6–#11) and for the manual A02 test (D15 step 0). It is also ready for D15 step 1 — `check`, pytest/vitest marker collection and the GitHub Action — scoped to the owner as the pilot user on Pilot A and on this repository: its need rests on documents (Pilot A's promises exist in its README and decision records with no registry guarding them; this repository's own `[INV-NN]` tests), its decisions D09, D13, D14 and R03 are active, and it needs no AI. That scope does not establish demand from anyone else (A01). Steps 2–4 are not ready: they wait for the A02 result (#11) under D18.
 
 ## Collection plan
 

@@ -48,3 +48,17 @@ The source ends with a "recommended combination for 0.1" and states "no open pro
 ## Note on the source's internal tension
 
 The 0.1 combination lists the API-key runner "second", while failure scenario 12 says "one runner at the start". Whether the API-key runner is in 0.1 is open (brief Q05).
+
+# D15–D18 — Owner answers to the brief's open questions (Q03–Q06)
+
+- Date, owner: 2026-12-05, project owner (cieyhomelab maintainer), given in the om-backlog session after the research backlog (#6–#11) was filed.
+- Status: active, except the parts marked *(proposed)*, which the owner stated as proposals and may still change.
+
+| Id | Answers | Decision |
+|---|---|---|
+| D15 | Q03 | The build order proposed in the brief is confirmed, with one change: step 1 (`check`, pytest/vitest marker collection, the GitHub Action; no AI) starts now, in parallel with step 0 (the manual A02 test), because it is useful whatever A02 shows. Steps 2–4 (the `claude` runner with `analyze`/`propose`; `generate` with self-tests; panel and sandbox) follow in D15 order. |
+| D16 | Q05 | Only the `claude` CLI runner is in 0.1. The API-key runner moves to 0.2 (Later). This resolves the tension noted above between the 0.1 combination and failure scenario 12. |
+| D17 | Q06 | Time budget: 1–2 days a week. Pilot start: the day step 1 (`check` + the Action) runs in Pilot A's CI *(proposed; the owner may set a fixed date instead)*. |
+| D18 | Q04 | The A02 result is judged by the owner against the owner-reviewed baseline (research task E01-T04), matching rules by meaning, not wording. **Continue:** at least 70% of baseline rules found and at most 30% of proposals are noise. **40–69% found:** one more iteration of the propose prompt, then re-test once *(proposed)*. **Below 40% found:** narrow 0.1 to `check` + a manual registry, and drop `analyze`, `propose` and `generate` from 0.1. The "one month" for catching a real promise change counts from the pilot start; no `contract-change` event in that month means "not yet observed", not failure *(proposed)*. |
+
+What these do not change: the Problems and Target group in the brief still rest on the owner's belief (A01); the research tasks #7–#11 remain the way to test it.
