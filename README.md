@@ -13,8 +13,8 @@ The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): p
 Requires Node.js 22 or newer.
 
 ```bash
-npx invariantly validate            # checks ./invariants.yaml
-npx invariantly validate path/to/invariants.yaml --json
+npx @invariantly/cli validate            # checks ./invariants.yaml
+npx @invariantly/cli validate path/to/invariants.yaml --json
 ```
 
 Exit codes: `0` valid, `1` invalid registry, `2` usage or file error.
