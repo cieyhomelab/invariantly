@@ -1,0 +1,56 @@
+{
+  "name": "invariantly",
+  "version": "0.0.1",
+  "description": "Keep your app's promises: a registry of invariants backed by tests, a CI checker and a human gate for contract changes. Early release: validates the registry format.",
+  "license": "Apache-2.0",
+  "author": "cieyhomelab",
+  "type": "module",
+  "bin": {
+    "invariantly": "dist/index.js"
+  },
+  "exports": {
+    ".": "./dist/validate.js",
+    "./schema/v0": "./schema/invariants.v0.schema.json"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cieyhomelab/invariantly.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/cieyhomelab/invariantly#readme",
+  "bugs": "https://github.com/cieyhomelab/invariantly/issues",
+  "keywords": [
+    "invariants",
+    "property-based-testing",
+    "testing",
+    "design-by-contract",
+    "ai-agents",
+    "governance",
+    "cli"
+  ],
+  "scripts": {
+    "copy-assets": "node scripts/copy-assets.mjs",
+    "build": "node scripts/copy-assets.mjs && tsc -p tsconfig.json",
+    "test": "pnpm run build && vitest run",
+    "prepublishOnly": "pnpm run test"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

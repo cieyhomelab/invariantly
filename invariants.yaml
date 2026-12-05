@@ -1,0 +1,37 @@
+# invariantly keeps its own promises with its own method (dogfooding).
+# Tests that guard a rule carry its id in their name, e.g. "[INV-01] ...".
+version: 0
+rules:
+  - id: INV-01
+    statement: The validator rejects a registry in which two rules share an id, and names both places.
+    source: docs/format.md (ids are stable references from tests and pull requests)
+    rationale: Two rules with one id make a test marker point at the wrong promise, so a broken promise could look covered.
+    status: approved
+    check: example
+    components: [packages/cli/src/validate.ts]
+  - id: INV-02
+    statement: The validator reports every missing required field, not only the first one.
+    source: docs/format.md
+    rationale: Fixing one error at a time makes adoption slow and hides how far a registry is from valid.
+    status: approved
+    check: example
+    components: [packages/cli/src/validate.ts]
+  - id: INV-03
+    statement: Validation only reads the registry; it never writes, moves or deletes any file.
+    source: README (validate is safe to run anywhere, including CI)
+    rationale: A checker that rewrites the file it checks could quietly change the promises it is meant to guard.
+    status: approved
+    check: example
+    components: [packages/cli/src/validate.ts]
+  - id: INV-04
+    statement: The CLI exits 0 only for a valid registry, 1 for an invalid one, and 2 for usage or file errors.
+    source: README (exit codes)
+    rationale: CI relies on the exit code; a zero on failure would let a broken registry merge.
+    status: approved
+    check: integration
+    components: [packages/cli/src/index.ts]
+
+contract_paths:
+  - invariants.yaml
+  - schema/**
+  - packages/cli/src/validate.ts
