@@ -31,7 +31,7 @@ A test that guards a rule carries its id: `@pytest.mark.invariant("INV-02")` in 
 ## Validating
 
 ```bash
-npx invariantly validate [file] [--json]
+npx @invariantly/cli validate [file] [--json]
 ```
 
 Exit codes: `0` valid, `1` invalid registry, `2` usage or file error. Validation only reads the file.
