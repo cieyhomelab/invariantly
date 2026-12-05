@@ -32,7 +32,7 @@ The source ends with a "recommended combination for 0.1" and states "no open pro
 - Autonomy levels 0–2 (report; PR with registry and checker; PR with new tests, each with a mandatory self-test). Level 3 (PR guard) is a second version; level 4 (auto-repair) deferred / never by default.
 - Target: domain logic (states, roles, permissions, history) in Python/TS; brownfield with documentation first, then greenfield with a specification.
 - Deferred: auto-repair, more languages, e2e adapter, audit features, skill as a separate product, hosted version.
-- Pilot: AI Gov Cockpit (stage 1) + one greenfield project. The source does not say who built AI Gov Cockpit or wrote its 18 rules; it says the invariant-spec guide artefact was written for it. Criterion: does the tool reach on its own a registry close to the 18 hand-written rules, and does it catch a real promise change within a month.
+- Pilot: Pilot A (stage 1) + one greenfield project. Pilot A is a private project; its name and details are kept outside this repository. The source says the invariant-spec guide artefact was written for it. Criterion: does the tool reach on its own a registry close to the 18 agent-proposed rules, to be owner-reviewed, and does it catch a real promise change within a month.
 
 ## Beliefs in the source (not decisions, not evidence)
 
