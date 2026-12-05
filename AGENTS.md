@@ -1,0 +1,91 @@
+# invariantly — Agent Guidelines
+
+Use this repository to build `@invariantly/cli`, the tool that validates an `invariants.yaml` registry of promises and gates changes to them. Start at the Task Router; treat every rule in `invariants.yaml` as a promise this repository keeps about itself.
+
+## Task Router
+
+| When the task involves… | Read first | Key rules |
+|---|---|---|
+| change validation behavior, error messages, duplicate-id or required-field checks | `packages/cli/src/validate.ts` | contract path; keep INV-01, INV-02, INV-03 green; never write to disk |
+| add a CLI command or flag, change exit codes or `--json` output | `packages/cli/src/index.ts` | exit codes 0/1/2 are a contract (INV-04); ask first |
+| change the registry format, add or rename a field | `schema/invariants.v0.schema.json`, `docs/format.md` | contract path; bump `version` for any change; update both files together |
+| add, edit or retire a rule of this repo | `invariants.yaml` | contract path; never reuse an id; link a `[INV-NN]` test |
+| add or fix a test | `packages/cli/test/` | name guarding tests `[INV-NN] …`; CLI tests run the built `dist/` |
+| change the build, packaging or published files | `packages/cli/package.json`, `packages/cli/scripts/copy-assets.mjs` | root files are the source; package copies are generated |
+| change CI | `.github/workflows/ci.yml` | keep Node 22 and 24; no AI calls in CI |
+| change user-facing docs or the threat model | `README.md`, `docs/format.md`, `SECURITY.md` | describe what ships today; roadmap items stay labelled as planned |
+
+## Always
+
+1. **MUST treat `invariants.yaml`, `schema/**` and `packages/cli/src/validate.ts` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
+2. **MUST name every test that guards a rule with its id in brackets**, e.g. `it("[INV-02] reports every missing required field", …)` — the planned `invariantly check` links tests to rules by this marker.
+3. **MUST keep `validateText` free of file-system access and `validateFile` read-only** — INV-03 promises that validation never writes, moves or deletes a file.
+4. **MUST return exit code `0` only for a valid registry, `1` for an invalid one, `2` for usage or file errors** — CI depends on it (INV-04).
+5. **MUST report every problem in one run** — keep Ajv's `allErrors: true` and the duplicate-id pass, so INV-01 and INV-02 hold.
+6. **MUST change `schema/invariants.v0.schema.json` and `docs/format.md` together** — the schema is the machine definition, the doc explains it; they must not disagree.
+7. **MUST edit the root `README.md`, `LICENSE`, `NOTICE` and `schema/`** — `copy-assets.mjs` copies them into `packages/cli/` at build time.
+8. **MUST use pnpm (`packageManager: pnpm@10.28.0`) and keep `pnpm-lock.yaml` in sync** — CI installs with `--frozen-lockfile`.
+9. **MUST keep the code ESM, strict TypeScript, Node ≥ 22** — `"type": "module"`, `NodeNext` resolution, `.js` suffixes on relative imports.
+
+## Ask First
+
+- Ask before changing any contract path, adding a rule to `invariants.yaml`, or changing a rule's `statement`, `status` or `id`.
+- Ask before changing exit codes, the `--json` output shape (`file`, `ok`, `ruleCount`, `problems[].path`, `problems[].message`), or the package `exports`.
+- Ask before changing the registry format or its `version` field.
+- Ask before adding a runtime dependency to `packages/cli/package.json`.
+- Ask before bumping the package version or changing `files`, `bin` or `publishConfig`.
+
+## Never
+
+- Never reuse or renumber a rule id; retire a rule instead of recycling its id.
+- Never make validation write, move or delete files.
+- Never ask for, read, store or forward credentials for AI services, in code or in CI.
+- Never add AI or agent calls to CI; CI checks run without AI.
+- Never edit the generated copies `packages/cli/schema/`, `packages/cli/README.md`, `packages/cli/LICENSE`, `packages/cli/NOTICE` or `packages/cli/dist/`.
+- Never publish to npm, push to `main`, or merge a pull request yourself.
+- Never weaken or delete an `[INV-NN]` test to make a change pass.
+
+## Validation Commands
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test                                   # builds packages/cli, then runs vitest
+pnpm run validate                           # validates this repo's own invariants.yaml
+pnpm --filter @invariantly/cli test -t INV-04   # only the tests guarding one rule
+```
+
+## Adding a Rule to invariants.yaml
+
+1. Ask a maintainer first (contract path).
+2. Take the next unused id (`INV-` plus at least two digits); never reuse a retired one.
+3. Fill `statement`, `source` and `rationale`; set `status`, `check` and `components` when known.
+4. Add a test named `[INV-NN] …` in `packages/cli/test/` that fails when the promise breaks.
+5. Run `pnpm test` and `pnpm run validate`.
+
+## Changing the Registry Format
+
+1. Ask a maintainer first (contract path, format version).
+2. Edit `schema/invariants.v0.schema.json` and `docs/format.md` in the same change; bump `version` when the format changes.
+3. Update the error messages in `describe()` in `packages/cli/src/validate.ts` when a new keyword needs a readable message.
+4. Add or adjust tests in `packages/cli/test/validate.test.ts`.
+5. Run the full Validation Commands.
+
+## Structure
+
+```
+.github/workflows/ci.yml     CI: install, test, validate (Node 22, 24)
+docs/format.md               human description of format v0
+schema/                      JSON Schema, source of truth for the format
+invariants.yaml              this repo's own rules (dogfooding)
+packages/cli/
+  src/index.ts               CLI: argument parsing, output, exit codes
+  src/validate.ts            validation library (package export)
+  scripts/copy-assets.mjs    copies root files into the package at build
+  test/                      vitest; cli.test.ts runs dist/index.js
+  dist/, schema/ …           generated, gitignored
+```
+
+## Cross-Reference
+
+- **Registry format**: `docs/format.md`
+- **Threat model and credential rules**: `SECURITY.md` → Threat model
