@@ -39,15 +39,13 @@ jobs:
       - uses: cieyhomelab/invariantly@v0.0.3   # or a commit SHA
         # with:
         #   file: invariants.yaml
-        #   version: 0.0.3
-        #   base: <ref or commit id>
 ```
 
 The action does this:
 
 1. **Node.** If `node` on `PATH` is 22 or newer, the action uses it. Otherwise it runs `actions/setup-node` with Node 22. A Node 24 matrix job is never downgraded.
-2. **CLI.** One script, `action/run.mjs`, does the rest. It checks that `version` is an exact semver (`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`) and exits `2` otherwise. It installs the CLI as its own phase: `npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/invariantly" @invariantly/cli@<version>`. A failed install exits `2` with "could not install @invariantly/cli@X" and npm's error. Then it runs the installed `invariantly check <file> --json [--base <base>]` and captures stdout, stderr and the exit code. The `version` default is the package version committed beside `action.yml`, so the tag `vX.Y.Z` of this repository runs CLI `X.Y.Z`.
-3. **Base.** The `base` input defaults to `github.event.pull_request.base.sha`. Outside a `pull_request`/`pull_request_target` event with no `base` input, the action runs `check` without `--base`, and the summary says the contract change was not evaluated.
+2. **CLI.** One script, `action/run.mjs`, reads the CLI version from `packages/cli/package.json` in the Action's own directory. It installs that exact version as a separate phase using `npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/invariantly" @invariantly/cli@<version>`. A failed install exits `2` with "could not install @invariantly/cli@X" and npm's error. It then runs the installed `invariantly check <file> --json [--base <base>]` and captures stdout, stderr and the exit code. The Action tag `vX.Y.Z` uses CLI `X.Y.Z`.
+3. **Base.** On `pull_request`, use `github.event.pull_request.base.sha`. If that event has no base SHA, exit `2` and explain that the event lacks a base commit. On other events, run `check` without `--base` and report that contract change was not evaluated.
 4. **Report.** `run.mjs` uses no dependencies. Its rendering is a pure exported function, `render()`, so tests can call it directly. It writes Markdown to `$GITHUB_STEP_SUMMARY`, echoes a short human report to the log, and exits with the CLI's code. The one exception: on exit `0` or `1`, empty or unparseable stdout always becomes exit `2`, "unexpected CLI output".
    - **exit 0:** ✅ "every rule has an active test", plus the contract-change section.
    - **exit 1:** ❌ the untested rules by id, with skipped counts, and unknown markers (`file:line [id]`). An invalid registry shows its problems (`path`, `message`).
@@ -71,7 +69,7 @@ The CLI does not change. The hint, the install, the summary and Node provisionin
 ### Capability: github-action-check
 
 #### ADDED Requirement: Coverage gate on pull requests
-The system SHALL, when its GitHub Action runs on a pull request, run `invariantly check` against the PR's base, and fail the job exactly when `check` exits non-zero.
+The system SHALL, when its GitHub Action runs on a pull request, run `invariantly check` against the PR's base, and fail the job when `check` exits non-zero or the Action encounters a setup or reporting error.
 
 ##### Scenario: Rule without an active test
 - WHEN a PR leaves INV-03 with no active test and the workflow runs the Action
@@ -89,7 +87,7 @@ The system SHALL show a contract change found by `check --base` in the job summa
 - THEN the job passes and the summary shows a `contract-change` section with a `contract-path` reason for that file, marked advisory
 
 ##### Scenario: Unknown reason kind
-- WHEN a newer CLI reports a reason kind the renderer does not know
+- WHEN a CLI reports a reason kind the renderer does not know
 - THEN the summary lists it with its raw kind and the job result is unchanged
 
 #### ADDED Requirement: Missing base history
@@ -107,15 +105,11 @@ The system SHALL need only `contents: read`, read no secret or token, install no
 - THEN they reference no `secrets.*`, `github.token` or `GITHUB_TOKEN`, install no agent CLI, and the script imports only `node:fs`, `node:path`, `node:process`, `node:os` and `node:child_process` (no network or AI module)
 
 #### ADDED Requirement: Pinned CLI version
-The system SHALL run the `@invariantly/cli` version given in the `version` input, defaulting to the version released with the Action's tag, and SHALL reject an input that is not an exact version.
+The system SHALL run the exact `@invariantly/cli` version declared in the package manifest shipped with the Action.
 
-##### Scenario: Version pinned
-- WHEN the workflow sets `version: 0.0.3`
+##### Scenario: Version pinned by the Action release
+- WHEN the workflow uses Action tag `v0.0.3`
 - THEN the job runs `@invariantly/cli@0.0.3`, and the summary footer names that version
-
-##### Scenario: Range rejected
-- WHEN the workflow sets `version: latest` or `^0.0.3`
-- THEN the job exits `2` before installing anything
 
 ## 📝 Architecture
 
@@ -131,21 +125,19 @@ flowchart LR
 
 Only the action wrapper and the renderer are new; the checker is the released CLI, unchanged.
 
-- **New files:** `action.yml` at the root (inputs `file`, `base`, `version`; no outputs), `action/run.mjs`, and tests in `packages/cli/test/action.test.ts`. That test file calls `render()` with recorded `--json` fixtures, runs `run.mjs` end to end with a fake `npm` on `PATH` that "installs" the built `dist/`, and statically audits `action.yml`.
-- **Docs:** README gets a "Run it in GitHub Actions" section with the workflow above. `BACKWARD_COMPATIBILITY.md` gets a new surface, "7. GitHub Action": the inputs, the job-result mapping, and the advisory rule. `SECURITY.md` gets a line in the threat model: no token, no secret, a package download from npm only.
+- **New files:** `action.yml` at the root (input `file`; no outputs), `action/run.mjs`, and tests in `packages/cli/test/action.test.ts`. That test file calls `render()` with recorded `--json` fixtures, runs `run.mjs` end to end with a fake `npm` on `PATH` that "installs" the built `dist/`, and statically audits `action.yml`.
+- **Docs:** README gets a "Run it in GitHub Actions" section with the workflow above. `BACKWARD_COMPATIBILITY.md` gets a new surface, "7. GitHub Action": the input, the job-result mapping, and the advisory rule. `SECURITY.md` gets a line in the threat model: no token, no secret, a package download from npm only.
 - **Consumers:** #17 (this repository's CI, via `uses: ./`) and Pilot A. Neither changes in this story.
-- **Release coupling:** the Action is referenced by a tag `vX.Y.Z` of this repository, and that tag's `action.yml` defaults to CLI `X.Y.Z`. A test keeps `action.yml`'s default `version` equal to `packages/cli/package.json`'s `version`, so a version bump cannot forget the Action. Until the next release that default is `0.0.2`, which has no `--base`. `uses: ./` on `main` therefore exits `2` with default inputs until a maintainer releases; #17 waits for that release.
+- **Release coupling:** the Action is referenced by a tag `vX.Y.Z` of this repository, and that tag's `action.yml` defaults to CLI `X.Y.Z`. The script reads `packages/cli/package.json` from its own Action checkout, so a package version bump also updates the Action's pin. Until the next release that default is `0.0.2`, which has no `--base`. `uses: ./` on `main` therefore exits `2` with default inputs until a maintainer releases; #17 waits for that release.
 - No CLI source, schema, registry or contract path changes. No runtime dependency is added.
 
 ## 📝 API Contracts
 
-`action.yml` inputs. This is a new public surface, recorded in `BACKWARD_COMPATIBILITY.md` §7.
+`action.yml` input. This is a new public surface, recorded in `BACKWARD_COMPATIBILITY.md` §7.
 
 | Input | Default | Meaning |
 |---|---|---|
 | `file` | `invariants.yaml` | registry path, relative to the workspace |
-| `base` | `${{ github.event.pull_request.base.sha }}` | ref or commit id for `--base`; empty means coverage only |
-| `version` | the package version at this tag | exact `@invariantly/cli` version |
 
 Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never changes the result. Required permissions: `contents: read`. The renderer reads `--json` `schemaVersion` 1 and ignores unknown fields.
 
@@ -153,10 +145,10 @@ Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never chang
 
 - **Shallow checkout or base not fetched:** exit `2` with the CLI message plus the `fetch-depth: 0` hint, and no coverage report (the CLI compares first).
 - **Fork PRs:** they run with a read-only token and no secrets. The action needs neither, so it works the same.
-- **`pull_request_target`:** the default checkout is the base branch, not the PR head, so the report would describe the base. README warns that the Action is meant for `pull_request`. The action does not try to check out PR code itself.
-- **`push` or `workflow_dispatch` events:** with no `base`, coverage only; the summary says "contract change not evaluated".
-- **npm registry unavailable, or the version does not exist:** the install phase fails, and the action exits `2` with npm's error and "could not install @invariantly/cli@X". Infrastructure failures are never reported as coverage failures.
-- **CLI older than the `--base` release:** it rejects the flag with a usage error, and the action exits `2` with the CLI's own message. README states the minimum CLI version for the Action.
+- **`pull_request_target`:** the default checkout is the base branch, not the PR head, so coverage would describe the checked-out base branch. README warns that the Action is meant for `pull_request`. The action does not try to check out PR code itself.
+- **`push` or `workflow_dispatch` events:** coverage only; the summary says "contract change not evaluated".
+- **npm registry unavailable, or the pinned version does not exist:** the install phase fails, and the action exits `2` with npm's error and "could not install @invariantly/cli@X". Infrastructure failures are never reported as coverage failures.
+- **CLI older than the `--base` release:** it rejects the flag with a usage error, and the action exits `2` with the CLI's own message. The release smoke test verifies the CLI shipped with the tag.
 - **Exit `2` for another reason** (registry file missing, unsupported repository): the CLI message only, without the fetch hint.
 - **Unreadable `--json` (empty stdout on exit 0/1, or a parse error):** exit `2`, "unexpected CLI output". The renderer never guesses success.
 - **No `GITHUB_STEP_SUMMARY`** (run locally or with another runner): the log output is still written, and the summary is skipped.
@@ -165,7 +157,7 @@ Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never chang
 ## 📝 Risks & Impact Review
 
 - **Release gate (blocks usefulness, not the merge):** no published CLI has `--base`. The Action is usable only once a maintainer bumps `packages/cli/package.json` (Ask First, AGENTS.md), publishes it to npm and pushes the matching `vX.Y.Z` tag. The implementation PR stops before the bump and leaves it to the owner.
-- **New public surface:** the input names and the "advisory never fails" rule become a contract. Renaming an input later is breaking for every workflow that sets it. Defaults can change compatibly.
+- **New public surface:** the registry input and the "advisory never fails" rule become a contract. Renaming the input later is breaking for every workflow that sets it. Defaults can change compatibly.
 - **Supply chain:** the job downloads the pinned npm package at run time, with install scripts disabled. README recommends pinning the action by commit SHA. The action has no write permission and no token, which bounds the damage to the job result (risk-medium, as labelled on #16).
 - **Direction calls (not defects):** composite rather than JavaScript action; root `action.yml` rather than a separate repository; no Marketplace listing. Each is reversible and listed under Resolved assumptions.
 - **Not a contract-path change:** this story touches none of the `contract_paths` in `invariants.yaml`.
@@ -188,9 +180,9 @@ No decision is superseded.
 | A1 | Where does the Action live, and is it listed on the Marketplace? | `action.yml` at this repository's root, referenced as `cieyhomelab/invariantly@vX.Y.Z`; **not** listed on the Marketplace | One repository and one release flow; tag and CLI version move together. GitHub's Marketplace requirements exclude repositories that contain workflow files, so a listing would mean a separate repository. Publishing waits for the owner, as #16 says. Reversible. |
 | A2 | Composite action running the npm package, or a JavaScript action bundling the CLI? | Composite; `action/run.mjs` installs `@invariantly/cli@<version>` from npm and runs it | No committed bundle, no second artifact, and the same binary users run locally. Reversible. |
 | A3 | How does the action get Node ≥ 22? | It uses `node` on `PATH` when it is ≥ 22, otherwise `actions/setup-node` with 22 | One `uses:` step, as the acceptance criteria ask, without downgrading a Node 24 job. Reversible. |
-| A4 | What is the default base, and what happens off pull requests? | `github.event.pull_request.base.sha`; with no base, coverage only and "contract change not evaluated" | A commit id needs no branch-name resolution and is exact for the event. Reversible. |
+| A4 | Which commit is used as the base? | `github.event.pull_request.base.sha` on `pull_request`; coverage only on other events | A commit id needs no branch-name resolution and is exact for the event. Reversible. |
 | A5 | Where does the `fetch-depth: 0` hint come from? | The action adds it on exit `2` when the CLI reports a missing base ref or merge base; the CLI message stays as it is | It keeps a GitHub-specific hint out of a host-neutral CLI, and no CLI change is needed. Reversible. |
-| A6 | Default CLI version | Equal to `packages/cli/package.json` at the same commit, kept equal by a test | A tag of the Action always runs the CLI released with it. Cost: until the next release the default (`0.0.2`) lacks `--base`. Reversible. |
+| A6 | How is the CLI version selected? | Read the package manifest from the Action checkout. The tag is the only public version selector. | Each release uses the CLI it was verified against. |
 | A7 | Add a registry rule (an `INV-NN`) for "the Action makes no AI call and reads no secret"? | Not in this story; tests are named without a marker, and a rule is proposed to the owner | Adding a rule is Ask First (AGENTS.md); this is the most reversible choice. Reversible. |
 | A8 | Should the action expose outputs (e.g. `contract-change`) for later labelling workflows? | No outputs in this story | Least new surface; outputs can be added compatibly with the CODEOWNERS or label follow-up. Reversible. |
 
@@ -198,7 +190,7 @@ No decision is superseded.
 
 - **Phase 1:** `action/run.mjs`, with the renderer, the job-result mapping and the install/run phases, tested against recorded `--json` fixtures and a fake `npm`. Shippable alone and inert until `action.yml` uses it.
 - **Phase 2:** `action.yml` (Node detection, inputs through `env:`, a call to `run.mjs`) and the static audit tests, plus README, `BACKWARD_COMPATIBILITY.md` §7 and `SECURITY.md`.
-- **Phase 3 (owner, outside this PR):** a CLI release that contains `--base` and its `vX.Y.Z` tag. Then #17 dogfoods the Action in this repository's CI.
+- **Phase 3 (owner, outside this PR):** a CLI release that contains `--base` and its `vX.Y.Z` tag. Before announcing availability, run the documented adopter workflow on GitHub against the Action tag and its published default CLI. Then #17 dogfoods the Action in this repository's CI.
 
 ## 📋 Implementation Plan
 
@@ -206,18 +198,19 @@ No decision is superseded.
 
 1. Record fixtures in `packages/cli/test/fixtures/action/` by running the built CLI: a pass with no change, an untested rule, an unknown marker, an invalid registry, a contract change with every reason kind, an unknown reason kind, warnings, and exit `2` with stderr only. Test: the fixtures parse as `schemaVersion` 1.
 2. Add the pure `render({ stdout, stderr, exit, base, version })` in `action/run.mjs` (Node built-ins only), returning `{ summary, log, exit }`. Tests in `packages/cli/test/action.test.ts` call it on each fixture and assert: the exit code, the rule ids named, the "advisory" heading, the raw unknown kind, the `fetch-depth: 0` hint only for a missing base ref or merge base, and "unexpected CLI output" plus exit `2` on bad JSON.
-3. Add `run.mjs`'s main: read the inputs from env (`INV_FILE`, `INV_BASE`, `INV_VERSION`, `RUNNER_TEMP`, `GITHUB_STEP_SUMMARY`), validate `version`, install, run and render. Tests run it with a fake `npm` first on `PATH` that records its arguments and links the built `dist/` as the installed CLI. They assert that `version: 0.0.3` is passed to npm with `--ignore-scripts`; that `latest` and `^0.0.3` exit `2` before npm runs; that a failing fake install exits `2` with "could not install"; that an unknown base commit in a temporary git repository exits `2` with the hint; and that a run with no `GITHUB_STEP_SUMMARY` still logs.
+3. Add `run.mjs`'s main: read the inputs from env (`INV_FILE`, `INV_BASE`, `GITHUB_EVENT_NAME`, `RUNNER_TEMP`, `GITHUB_STEP_SUMMARY`), read the Action’s package version, install, run and render. Tests run it with a fake `npm` first on `PATH` that records its arguments and links the built `dist/` as the installed CLI. They assert that the Action checkout’s exact package version is passed to npm with `--ignore-scripts` even when the caller workspace has its own package manifest; that a failing fake install exits `2` with "could not install"; that an unknown base commit in a temporary git repository exits `2` with the hint; that a pull request event without a base SHA exits `2`; that a push event runs coverage only; and that a run with no `GITHUB_STEP_SUMMARY` still logs.
 
 **Phase 2: Action definition and docs**
 
-4. Add `action.yml`: inputs `file`, `base`, `version`; a Node detection step and a conditional `actions/setup-node`; then `node "$GITHUB_ACTION_PATH/action/run.mjs"`. Every input is passed through `env:`. Tests parse `action.yml` with `yaml` and assert: no `secrets.`, `github.token` or `GITHUB_TOKEN`; no `${{ inputs.* }}` or `${{ github.event.* }}` inside a `run:`; no agent CLI (`claude`, `codex`, `gemini`, `@anthropic-ai`, `openai`) anywhere; the default `version` equals `packages/cli/package.json` `version`; and `run.mjs` imports only `node:fs`, `node:path`, `node:process`, `node:os`, `node:child_process`.
+4. Add `action.yml`: input `file`; a Node detection step and a conditional `actions/setup-node`; then `node "$GITHUB_ACTION_PATH/action/run.mjs"`. Every input is passed through `env:`. Tests parse `action.yml` with `yaml` and assert: no `secrets.`, `github.token` or `GITHUB_TOKEN`; no `${{ inputs.* }}` or `${{ github.event.* }}` inside a `run:`; no agent CLI (`claude`, `codex`, `gemini`, `@anthropic-ai`, `openai`) anywhere; the only public input is `file`; the workflow passes the event name and PR base SHA through `env:`; and `run.mjs` imports only `node:fs`, `node:path`, `node:process`, `node:os`, `node:child_process`.
 5. README: add a "Run it in GitHub Actions" section with the workflow, `fetch-depth: 0`, `permissions: contents: read`, advisory contract change, SHA pinning, the `pull_request_target` caveat, and the note that the Action needs a CLI release with `--base`. Add §7 to `BACKWARD_COMPATIBILITY.md` and a threat-model line to `SECURITY.md`. Check: `pnpm test`, `pnpm run validate`, `pnpm run check`.
 
 **Phase 3 (owner; listed so it is not lost)**
 
 6. Bump and publish the CLI with `--base`, and tag `vX.Y.Z` (Ask First; never by automation).
-7. #17: `uses: ./` in `.github/workflows/ci.yml`, which exercises the Action end to end on GitHub.
+7. Before announcing availability, run the README workflow on GitHub with the released Action tag and its default CLI version. Verify a passing pull request with an advisory contract change and a failing pull request with a named uncovered rule. Record the workflow run links with the release evidence. This smoke test is required for announcing availability and may occur after the implementation PR merges.
+8. #17: `uses: ./` in `.github/workflows/ci.yml`, which exercises the Action end to end on GitHub.
 
 **Archive**
 
-8. On the implementation PR, archive the Delta into `.ai/specs/capabilities/github-action-check.md`.
+9. On the implementation PR, archive the Delta into `.ai/specs/capabilities/github-action-check.md`.
