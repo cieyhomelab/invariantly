@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: cieyhomelab/invariantly@v0.0.3   # or a commit SHA
+      - uses: invariantly-dev/invariantly@v0.0.3   # or a commit SHA
         # with:
         #   file: invariants.yaml
 ```
@@ -187,7 +187,7 @@ No decision is superseded.
 
 | # | Question | Applied default | Why |
 |---|---|---|---|
-| A1 | Where does the Action live, and is it listed on the Marketplace? | `action.yml` at this repository's root, referenced as `cieyhomelab/invariantly@vX.Y.Z`; **not** listed on the Marketplace | One repository and one release flow; tag and CLI version move together. GitHub's Marketplace requirements exclude repositories that contain workflow files, so a listing would mean a separate repository. Publishing waits for the owner, as #16 says. Reversible. |
+| A1 | Where does the Action live, and is it listed on the Marketplace? | `action.yml` at this repository's root, referenced as `invariantly-dev/invariantly@vX.Y.Z`; **not** listed on the Marketplace | One repository and one release flow; tag and CLI version move together. GitHub's Marketplace requirements exclude repositories that contain workflow files, so a listing would mean a separate repository. Publishing waits for the owner, as #16 says. Reversible. |
 | A2 | Composite action running the npm package, or a JavaScript action bundling the CLI? | Composite; `action/run.mjs` installs `@invariantly/cli@<version>` from npm and runs it | No committed bundle, no second artifact, and the same binary users run locally. Reversible. |
 | A3 | How does the action get Node ≥ 22? | It uses `node` on `PATH` when it is ≥ 22, otherwise `actions/setup-node` with 22 | One `uses:` step, as the acceptance criteria ask, without downgrading a Node 24 job. Reversible. |
 | A4 | Which commit is used as the base? | `github.event.pull_request.base.sha` on `pull_request`; coverage only on other events | A commit id needs no branch-name resolution and is exact for the event. Reversible. |

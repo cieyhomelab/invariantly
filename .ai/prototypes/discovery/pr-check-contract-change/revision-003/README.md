@@ -10,7 +10,7 @@ This is a clickable simulation with fictitious data. It does not show that anyon
 
 ## What changed since revision-002
 
-On 2026-12-06 the owner approved the #15 proposal, with fixes ([#15 comment](https://github.com/cieyhomelab/invariantly/issues/15#issuecomment-7456338012), updated to the approved text):
+On 2026-12-06 the owner approved the #15 proposal, with fixes ([#15 comment](https://github.com/invariantly-dev/invariantly/issues/15#issuecomment-7456338012), updated to the approved text):
 
 | Topic | Revision-002 | Revision-003 | Status |
 |---|---|---|---|
