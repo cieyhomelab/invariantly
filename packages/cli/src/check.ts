@@ -37,6 +37,22 @@ export interface CheckResult {
   untested: UntestedRule[];
   unknownMarkers: TestLink[];
   links: TestLink[];
+  /** Diagnostics that do not change the result, in the order they were found. */
+  warnings: Warning[];
+}
+
+/**
+ * A diagnostic that does not change `ok` or the exit code.
+ * `code` is an open enum: `pytest-config-invalid`, `pytest-option-ignored`, `lexical-fault`,
+ * `skipif-runtime-condition` today; consumers must ignore codes they do not know.
+ */
+export interface Warning {
+  code: string;
+  message: string;
+  /** File the warning concerns, relative to the registry's directory, with `/` separators. */
+  path: string;
+  /** One-based line, present only for a known source location. */
+  line?: number;
 }
 
 /** A `describe`/`it`/`test` call found in a test file. */
@@ -67,10 +83,14 @@ export interface CheckOptions {
  * Throws only when the registry, a directory or a test file cannot be read (the CLI turns that into exit 2).
  */
 export async function checkFile(file: string, schema: object, options: CheckOptions = {}): Promise<CheckResult> {
-  const warn = options.warn ?? (() => {});
+  const warnings: Warning[] = [];
+  const warn = (warning: Warning): void => {
+    warnings.push(warning);
+    options.warn?.(warning.message);
+  };
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
-  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [] };
+  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], warnings };
   if (!registry.ok) return { ...registry, ...empty };
 
   const rules = (parse(text) as { rules: { id: string }[] }).rules;
@@ -83,10 +103,14 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     pytest = await readPytestConfig(root, found.rootFiles);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    warn(`${error.message}; Python tests supply no coverage`);
+    warn({ code: "pytest-config-invalid", message: `${error.message}; Python tests supply no coverage`, path: error.file });
   }
   if (pytest && pytest.ignored.length > 0) {
-    warn(`${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`);
+    warn({
+      code: "pytest-option-ignored",
+      message: `${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`,
+      path: pytest.file!,
+    });
   }
   const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
@@ -112,13 +136,20 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     }
     if (scan.fault) {
       const { line, column, message } = scan.fault;
-      warn(`${rel}:${line}:${column}: ${message}; this file supplies no coverage`);
+      warn({ code: "lexical-fault", message: `${rel}:${line}:${column}: ${message}; this file supplies no coverage`, path: rel, line });
       continue;
     }
     for (const t of scan.tests) {
       if (t.kind !== "test" || t.markers.length === 0) continue;
       if (pytest!.deselect !== undefined && t.marks.includes(pytest!.deselect)) continue;
-      if (t.conditional) warn(`${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`);
+      if (t.conditional) {
+        warn({
+          code: "skipif-runtime-condition",
+          message: `${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`,
+          path: rel,
+          line: t.line,
+        });
+      }
       for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
     }
   }
@@ -139,6 +170,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     untested,
     unknownMarkers,
     links: links.filter((l) => ids.has(l.id)),
+    warnings,
   };
 }
 
@@ -936,7 +968,10 @@ const PYTEST_DEFAULTS: PytestConfig = {
   ignored: [],
 };
 
-class ConfigError extends Error {}
+class ConfigError extends Error {
+  /** The configuration file, relative to the registry's directory; set once the file is known. */
+  file = "";
+}
 
 type Settings = Map<string, string | string[]>;
 
@@ -962,14 +997,14 @@ async function readPytestConfig(root: string, present: Set<string>): Promise<Pyt
     try {
       settings = read(text);
     } catch (error) {
-      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      if (error instanceof ConfigError) throw Object.assign(new ConfigError(`${file}: ${error.message}`), { file });
       throw error;
     }
     if (!settings) continue;
     try {
       return { file, ...settingsToConfig(settings) };
     } catch (error) {
-      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      if (error instanceof ConfigError) throw Object.assign(new ConfigError(`${file}: ${error.message}`), { file });
       throw error;
     }
   }
