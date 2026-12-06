@@ -57,9 +57,9 @@ Phase 1 and Phase 2 touch disjoint files and are implemented in parallel by disp
 
 ### Phase 1: Versioned JSON and structured warnings
 
-- [ ] 1.1 Characterization test for check --json warnings
-- [ ] 1.2 Warning type and collected warnings in checkFile
-- [ ] 1.3 schemaVersion and warnings in the JSON output
+- [x] 1.1 Characterization test for check --json warnings — 288aafb
+- [x] 1.2 Warning type and collected warnings in checkFile — 485ab5a
+- [x] 1.3 schemaVersion and warnings in the JSON output — cfee61e
 
 ### Phase 2: Read-only git object reader
 
