@@ -24,6 +24,7 @@ Exit codes: `0` valid, `1` invalid registry, `2` usage or file error.
 ```bash
 npx @invariantly/cli check               # validates ./invariants.yaml, then links tests to rules
 npx @invariantly/cli check path/to/invariants.yaml --json
+npx @invariantly/cli check --base main    # also reports whether this branch changes a promise
 ```
 
 A test guards a rule when its name, or the name of an enclosing `describe`, carries the rule id in brackets: `it("[INV-02] reports every missing field", …)`. `check` validates the registry first, then scans every `*.test.*` and `*.spec.*` file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under the registry's directory, skipping `node_modules`, `dist`, `build`, `coverage` and dot-directories. It reports, in one run, every rule without an active test (a test that is skipped, todo, has no body or sits in a skipped `describe` does not count) and every marker that names a rule not in the registry.
@@ -32,7 +33,22 @@ pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.m
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
-Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test or an unknown marker, `2` usage or file error. With `--json`, stdout carries one document: the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]` and `links[]` (`id`, `file`, `line`, `test`, `active`).
+Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test or an unknown marker, `2` usage or file error. With `--json`, stdout carries one document: `schemaVersion` (`1`), the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]`, `links[]` (`id`, `file`, `line`, `test`, `active`) and `warnings[]` (`code`, `message`, `path`, `line?`). In `--json` mode warnings go into `warnings[]` and not to stderr. `validate --json` carries `schemaVersion` too.
+
+### Report a contract change
+
+```bash
+npx @invariantly/cli check --base main
+```
+
+With `--base <ref>`, `check` also compares the merge base of `<ref>` and `HEAD` with `HEAD` and reports whether the change is a contract change, one reason per finding:
+
+- `contract-path`: a changed file matches a `contract_paths` glob (the human report names the glob);
+- `registry`: a rule was added, removed, or had its `statement` or `status` changed, or the `contract_paths` list changed;
+- `marker-removed`: a guarding test was deleted or renamed so it no longer carries the marker;
+- `skip-added`: a guarding test was newly skipped.
+
+The result is advisory: it never changes the exit code. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
 
 ## The registry
 
