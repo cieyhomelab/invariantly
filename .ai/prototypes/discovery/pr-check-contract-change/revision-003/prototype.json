@@ -1,0 +1,22 @@
+{
+  "format": "discovery-prototype-v1",
+  "skill": "om-mockup-prototype",
+  "slug": "pr-check-contract-change",
+  "revision": 3,
+  "revisionPath": ".ai/prototypes/discovery/pr-check-contract-change/revision-003",
+  "previousRevision": ".ai/prototypes/discovery/pr-check-contract-change/revision-002",
+  "brief": ".ai/specs/product-brief.md",
+  "flow": "In every PR, CI runs check without AI and marks contract changes (E02, #12)",
+  "panelReport": null,
+  "verification": "not-run",
+  "files": [
+    {
+      "path": "index.html",
+      "sha256": "21a7b7f25d59dc257d5319609e93bdae08345bde572be4fb5b9f2cdde3acb130"
+    },
+    {
+      "path": "README.md",
+      "sha256": "14ef372dee5ffdbc9038edbefb8c0a066a19af938116ba7c55eb573cccbe9bb2"
+    }
+  ]
+}
