@@ -174,7 +174,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   };
 }
 
-interface FoundFiles {
+export interface FoundFiles {
   /** vitest/jest test files, relative to the root with `/` separators. */
   js: string[];
   /** Python files that may hold tests (no `venv`/`site-packages` segment, not `conftest.py`). */
@@ -183,6 +183,13 @@ interface FoundFiles {
   seen: Set<string>;
   /** Names of the files directly in the root. */
   rootFiles: Set<string>;
+}
+
+/** True when `rel` (relative, `/` separators) is a vitest/jest test file that discovery would scan. */
+export function isJsTestPath(rel: string): boolean {
+  const parts = rel.split("/");
+  const dirs = parts.slice(0, -1);
+  return TEST_FILE.test(parts[parts.length - 1]!) && !dirs.some((d) => d.startsWith(".") || SKIP_DIRS.has(d));
 }
 
 /** Lists test files below `root`, skipping dependencies, build output, dot-directories and symlinks. */
@@ -213,7 +220,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
 }
 
 /** Applies `testpaths`, `norecursedirs` and `python_files` to the Python candidates. */
-function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
+export function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
   const split = (path: string): string[] => path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
   const roots = config.testpaths
     .map(split)
@@ -462,14 +469,14 @@ export interface LexicalFault {
 }
 
 /** Where an invariant marker is written: a decorated `def`/`class`, or a `pytestmark` line. */
-interface MarkerSite {
+export interface MarkerSite {
   ids: string[];
   line: number;
   name: string;
   active: boolean;
 }
 
-interface PytestScan {
+export interface PytestScan {
   tests: PytestTest[];
   sites: MarkerSite[];
   fault?: LexicalFault;
@@ -825,7 +832,7 @@ function skipsModule(tokens: PyToken[]): boolean {
   return false;
 }
 
-function scanPytest(source: string): PytestScan {
+export function scanPytest(source: string): PytestScan {
   const { lines, fault } = tokenizePython(source);
   const scope = (kind: PyScope["kind"], name: string, line: number, indent: number, parent?: PyScope): PyScope => ({
     kind, name, line, indent, parent, children: [], decorators: [], pytestmark: [], hasInit: false, testCaseBase: false, bases: [],
@@ -949,7 +956,7 @@ function scanPytest(source: string): PytestScan {
 // Static pytest configuration: the subset of collection settings `check`
 // honours. Files are read as text; pytest is never started.
 
-interface PytestConfig {
+export interface PytestConfig {
   /** File the settings came from, or undefined for pytest's defaults. */
   file?: string;
   testpaths: string[];
@@ -974,6 +981,12 @@ class ConfigError extends Error {
 }
 
 type Settings = Map<string, string | string[]>;
+
+/** Reads the pytest configuration that applies in `root`; throws when it cannot be used. */
+export async function readRootPytestConfig(root: string): Promise<PytestConfig> {
+  const entries = await readdir(root, { withFileTypes: true });
+  return readPytestConfig(root, new Set(entries.filter((e) => e.isFile()).map((e) => e.name)));
+}
 
 /** Reads the first applicable pytest configuration in `root`; throws ConfigError when it cannot be used. */
 async function readPytestConfig(root: string, present: Set<string>): Promise<PytestConfig> {
