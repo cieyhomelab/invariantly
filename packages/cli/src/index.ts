@@ -31,7 +31,7 @@ Exit codes:
             or a marker naming an unknown rule, 2 usage or file error (with --base also an
             unknown ref, a missing merge base or a repository the reader cannot handle).
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
-Format: https://github.com/cieyhomelab/invariantly/blob/main/schema/invariants.v0.schema.json`;
+Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
 async function main(argv: string[]): Promise<number> {
   let parsed;

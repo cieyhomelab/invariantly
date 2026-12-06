@@ -1,6 +1,6 @@
 {
   "name": "@invariantly/cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Keep your app's promises: a registry of invariants backed by tests, a CI checker and a human gate for contract changes. Early release: validates the registry format.",
   "license": "Apache-2.0",
   "author": "cieyhomelab",
@@ -24,11 +24,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cieyhomelab/invariantly.git",
+    "url": "git+https://github.com/invariantly-dev/invariantly.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/cieyhomelab/invariantly#readme",
-  "bugs": "https://github.com/cieyhomelab/invariantly/issues",
+  "homepage": "https://invariantly.dev",
+  "bugs": {
+    "url": "https://github.com/invariantly-dev/invariantly/issues"
+  },
   "keywords": [
     "invariants",
     "property-based-testing",
