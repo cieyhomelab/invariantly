@@ -3,7 +3,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { parse } from "yaml";
 import { validateText, type Problem } from "./validate.js";
 
-// `invariantly check` links tests to rules by the `[INV-NN]` marker in their names.
+// `invariantly check` links tests to rules by the `[INV-NN]` marker in vitest test
+// names and by `@pytest.mark.invariant("INV-NN")` in pytest files.
 // It only reads files: it never writes, never imports or runs the code it scans,
 // and makes no network call (INV-05, INV-06).
 
@@ -52,13 +53,21 @@ export interface FoundTest {
 
 const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage"]);
+/** Path segments that exclude Python files only (JS discovery is unchanged). */
+const PY_SKIP_DIRS = new Set(["venv", "site-packages"]);
 const MARKER = /\[(INV-[0-9]{2,})\]/g;
+
+export interface CheckOptions {
+  /** Receives diagnostics that do not change the result: lexical faults, configuration problems, `skipif` coverage. */
+  warn?: (message: string) => void;
+}
 
 /**
  * Validates the registry, then links every test file under the registry's directory to its rules.
- * Throws only when the registry or a directory cannot be read (the CLI turns that into exit 2).
+ * Throws only when the registry, a directory or a test file cannot be read (the CLI turns that into exit 2).
  */
-export async function checkFile(file: string, schema: object): Promise<CheckResult> {
+export async function checkFile(file: string, schema: object, options: CheckOptions = {}): Promise<CheckResult> {
+  const warn = options.warn ?? (() => {});
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
   const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [] };
@@ -67,13 +76,21 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
   const rules = (parse(text) as { rules: { id: string }[] }).rules;
   const ids = new Set(rules.map((r) => r.id));
   const root = dirname(file);
-  const testFiles = await findTestFiles(root);
+  const found = await findTestFiles(root);
+
+  let pytest: PytestConfig | undefined;
+  try {
+    pytest = await readPytestConfig(root, found.rootFiles);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    warn(`${error.message}; Python tests supply no coverage`);
+  }
+  const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
   const links: TestLink[] = [];
   const unknownMarkers: TestLink[] = [];
-  for (const path of testFiles) {
-    const source = await readFile(path, "utf8");
-    const rel = relative(root, path).split(sep).join("/");
+  for (const rel of found.js) {
+    const source = await readFile(join(root, rel), "utf8");
     for (const t of findTests(source)) {
       if (t.kind === "test") {
         for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
@@ -83,6 +100,26 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
       }
     }
   }
+  for (const rel of pyFiles) {
+    const scan = scanPytest(await readFile(join(root, rel), "utf8"));
+    for (const site of scan.sites) {
+      for (const id of site.ids) {
+        if (!ids.has(id)) unknownMarkers.push({ id, file: rel, line: site.line, test: site.name, active: site.active });
+      }
+    }
+    if (scan.fault) {
+      const { line, column, message } = scan.fault;
+      warn(`${rel}:${line}:${column}: ${message}; this file supplies no coverage`);
+      continue;
+    }
+    for (const t of scan.tests) {
+      if (t.kind !== "test" || t.markers.length === 0) continue;
+      if (pytest!.deselect !== undefined && t.marks.includes(pytest!.deselect)) continue;
+      if (t.conditional) warn(`${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`);
+      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
+    }
+  }
+  unknownMarkers.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
 
   const untested: UntestedRule[] = [];
   rules.forEach((rule, index) => {
@@ -95,30 +132,76 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
   return {
     ...registry,
     ok: untested.length === 0 && unknownMarkers.length === 0,
-    testFileCount: testFiles.length,
+    testFileCount: found.js.length + pyFiles.length,
     untested,
     unknownMarkers,
     links: links.filter((l) => ids.has(l.id)),
   };
 }
 
+interface FoundFiles {
+  /** vitest/jest test files, relative to the root with `/` separators. */
+  js: string[];
+  /** Python files that may hold tests (no `venv`/`site-packages` segment, not `conftest.py`). */
+  py: string[];
+  /** Every directory and file the walk saw, relative, for resolving `testpaths`. */
+  seen: Set<string>;
+  /** Names of the files directly in the root. */
+  rootFiles: Set<string>;
+}
+
 /** Lists test files below `root`, skipping dependencies, build output, dot-directories and symlinks. */
-async function findTestFiles(root: string): Promise<string[]> {
-  const found: string[] = [];
-  const walk = async (dir: string): Promise<void> => {
+async function findTestFiles(root: string): Promise<FoundFiles> {
+  const found: FoundFiles = { js: [], py: [], seen: new Set(), rootFiles: new Set() };
+  const walk = async (dir: string, segments: string[]): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      const path = join(dir, entry.name);
+      const rel = [...segments, entry.name].join("/");
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) await walk(path);
-      } else if (entry.isFile() && TEST_FILE.test(entry.name)) {
-        found.push(path);
+        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) {
+          found.seen.add(rel);
+          await walk(join(dir, entry.name), [...segments, entry.name]);
+        }
+      } else if (entry.isFile()) {
+        found.seen.add(rel);
+        if (segments.length === 0) found.rootFiles.add(entry.name);
+        if (TEST_FILE.test(entry.name)) found.js.push(rel);
+        else if (entry.name.endsWith(".py") && entry.name !== "conftest.py" && !segments.some((s) => PY_SKIP_DIRS.has(s))) {
+          found.py.push(rel);
+        }
       }
     }
   };
-  await walk(root);
+  await walk(root, []);
   return found;
+}
+
+/** Applies `testpaths`, `norecursedirs` and `python_files` to the Python candidates. */
+function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
+  const split = (path: string): string[] => path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
+  const roots = config.testpaths
+    .map(split)
+    .filter((p) => p.length > 0 && !p.includes("..") && !/^[A-Za-z]:$/.test(p[0]!))
+    .filter((p) => [...found.seen].some((s) => matchesPrefix(p, split(s)) && split(s).length === p.length));
+  // pytest falls back to the root directory when no testpath exists.
+  const starts = roots.length > 0 ? roots : [[]];
+  return found.py.filter((rel) => {
+    const parts = split(rel);
+    const name = parts[parts.length - 1]!;
+    if (!config.pythonFiles.some((g) => globMatch(g, name))) return false;
+    return starts.some((start) => {
+      if (!matchesPrefix(start, parts)) return false;
+      // Directories below the testpath are pruned by norecursedirs; the testpath itself is not.
+      const dirs = parts.slice(start.length, -1);
+      return !dirs.some((d) => config.norecursedirs.some((g) => globMatch(g, d)));
+    });
+  });
+}
+
+/** True when each glob segment of `prefix` matches the corresponding segment of `parts`. */
+function matchesPrefix(prefix: string[], parts: string[]): boolean {
+  return prefix.length <= parts.length && prefix.every((g, k) => globMatch(g, parts[k]!));
 }
 
 // ---------------------------------------------------------------------------
@@ -776,4 +859,304 @@ function scanPytest(source: string): PytestScan {
   };
   visit(module, [], [], true);
   return { tests, sites, fault };
+}
+
+// ---------------------------------------------------------------------------
+// Static pytest configuration: the subset of collection settings `check`
+// honours. Files are read as text; pytest is never started.
+
+interface PytestConfig {
+  /** File the settings came from, or undefined for pytest's defaults. */
+  file?: string;
+  testpaths: string[];
+  pythonFiles: string[];
+  norecursedirs: string[];
+  /** Mark name deselected by `addopts = -m "not NAME"`. */
+  deselect?: string;
+}
+
+const PYTEST_DEFAULTS: PytestConfig = {
+  testpaths: [],
+  pythonFiles: ["test_*.py", "*_test.py"],
+  norecursedirs: ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}"],
+};
+
+class ConfigError extends Error {}
+
+type Settings = Map<string, string | string[]>;
+
+/** Reads the first applicable pytest configuration in `root`; throws ConfigError when it cannot be used. */
+async function readPytestConfig(root: string, present: Set<string>): Promise<PytestConfig> {
+  const candidates: [string, (text: string) => Settings | undefined][] = [
+    ["pytest.ini", (t) => parseIni(t).get("pytest") ?? new Map()],
+    ["pyproject.toml", (t) => {
+      const tables = parseToml(t);
+      return tables.get("tool.pytest") ?? tables.get("tool.pytest.ini_options");
+    }],
+    ["tox.ini", (t) => parseIni(t).get("pytest")],
+    ["setup.cfg", (t) => parseIni(t).get("tool:pytest")],
+  ];
+  for (const [file, read] of candidates) {
+    if (!present.has(file)) continue;
+    const text = await readFile(join(root, file), "utf8");
+    let settings: Settings | undefined;
+    try {
+      settings = read(text);
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      throw error;
+    }
+    if (!settings) continue;
+    try {
+      return { file, ...settingsToConfig(settings) };
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      throw error;
+    }
+  }
+  return PYTEST_DEFAULTS;
+}
+
+function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
+  const list = (key: string): string[] | undefined => {
+    const value = settings.get(key);
+    return value === undefined ? undefined : typeof value === "string" ? shellSplit(value) : value;
+  };
+  const config: Omit<PytestConfig, "file"> = {
+    testpaths: list("testpaths") ?? [],
+    pythonFiles: list("python_files") ?? PYTEST_DEFAULTS.pythonFiles,
+    norecursedirs: list("norecursedirs") ?? PYTEST_DEFAULTS.norecursedirs,
+  };
+  const args = list("addopts") ?? [];
+  let expression: string | undefined;
+  for (let k = 0; k < args.length; k++) {
+    const arg = args[k]!;
+    if (arg === "-m") {
+      if (k + 1 >= args.length) throw new ConfigError("addopts: -m needs an expression");
+      expression = args[++k]!;
+    } else if (arg.startsWith("-m")) {
+      expression = arg.slice(2);
+    }
+  }
+  if (expression !== undefined) {
+    const match = /^\s*not\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(expression);
+    if (!match) throw new ConfigError(`addopts: unsupported -m expression "${expression}" (only "not NAME" is supported)`);
+    config.deselect = match[1];
+  }
+  return config;
+}
+
+/** Splits a command line like Python's shlex.split: whitespace, quotes and backslashes. */
+function shellSplit(text: string): string[] {
+  const words: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (/\s/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else if (c === "'" || c === '"') {
+      const end = text.indexOf(c, i + 1);
+      if (end < 0) throw new ConfigError(`unterminated quote in "${text.trim()}"`);
+      word = (word ?? "") + text.slice(i + 1, end).replace(c === '"' ? /\\(["\\$`])/g : /$^/, "$1");
+      i = end;
+    } else if (c === "\\" && i + 1 < text.length) {
+      word = (word ?? "") + text[++i];
+    } else {
+      word = (word ?? "") + c;
+    }
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** Parses an ini file the way pytest's iniconfig does: sections, `key = value`, indented continuations. */
+function parseIni(text: string): Map<string, Settings> {
+  const sections = new Map<string, Settings>();
+  let section: Settings | undefined;
+  let key: string | undefined;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.replace(/^\uFEFF/, "");
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith(";")) return;
+    if (/^\s/.test(line)) {
+      if (!section || key === undefined) throw new ConfigError(`line ${index + 1}: unexpected continuation line`);
+      section.set(key, `${section.get(key) as string}\n${stripIniComment(trimmed)}`);
+      return;
+    }
+    const header = /^\[([^\]]+)\]\s*(?:[#;].*)?$/.exec(trimmed);
+    if (header) {
+      section = sections.get(header[1]!.trim()) ?? new Map();
+      sections.set(header[1]!.trim(), section);
+      key = undefined;
+      return;
+    }
+    const sep = /[=:]/.exec(line);
+    if (!section || !sep) throw new ConfigError(`line ${index + 1}: expected "[section]" or "key = value"`);
+    key = line.slice(0, sep.index).trim();
+    section.set(key, stripIniComment(line.slice(sep.index + 1).trim()));
+  });
+  return sections;
+}
+
+function stripIniComment(value: string): string {
+  const at = value.search(/\s[#;]/);
+  return (at < 0 ? value : value.slice(0, at)).trim();
+}
+
+/**
+ * Parses the TOML needed to read pytest settings: tables, keys, strings, arrays.
+ * Other values (numbers, booleans, dates, inline tables) are skipped. Throws ConfigError on malformed input.
+ */
+function parseToml(text: string): Map<string, Settings> {
+  const tables = new Map<string, Settings>();
+  let table = new Map<string, string | string[]>();
+  tables.set("", table);
+  const n = text.length;
+  let i = 0;
+  let line = 1;
+  const error = (message: string): ConfigError => new ConfigError(`line ${line}: ${message}`);
+
+  const skipSpace = (newlines: boolean): void => {
+    while (i < n) {
+      const c = text[i]!;
+      if (c === " " || c === "\t" || c === "\r" || c === "\uFEFF") i++;
+      else if (c === "#") while (i < n && text[i] !== "\n") i++;
+      else if (c === "\n" && newlines) {
+        line++;
+        i++;
+      } else break;
+    }
+  };
+  const readString = (): string => {
+    const q = text[i]!;
+    const triple = text.startsWith(q + q + q, i);
+    i += triple ? 3 : 1;
+    if (triple && text[i] === "\n") {
+      line++;
+      i++;
+    }
+    let value = "";
+    for (;;) {
+      if (i >= n) throw error("unterminated string");
+      const c = text[i]!;
+      if (triple ? text.startsWith(q + q + q, i) : c === q) {
+        i += triple ? 3 : 1;
+        return value;
+      }
+      if (c === "\n") {
+        if (!triple) throw error("unterminated string");
+        line++;
+      }
+      if (c === "\\" && q === '"') {
+        const next = text[i + 1] ?? "";
+        value += next === "n" ? "\n" : next === "t" ? "\t" : next;
+        i += 2;
+        continue;
+      }
+      value += c;
+      i++;
+    }
+  };
+  // Returns a string, an array of strings, or undefined for any other value.
+  const readValue = (): string | string[] | undefined => {
+    const c = text[i];
+    if (c === '"' || c === "'") return readString();
+    if (c === "[") {
+      i++;
+      const items: (string | string[] | undefined)[] = [];
+      for (;;) {
+        skipSpace(true);
+        if (i >= n) throw error("unterminated array");
+        if (text[i] === "]") {
+          i++;
+          break;
+        }
+        items.push(readValue());
+        skipSpace(true);
+        if (text[i] === ",") i++;
+        else if (text[i] !== "]") throw error("expected ',' or ']' in array");
+      }
+      return items.every((v) => typeof v === "string") ? (items as string[]) : undefined;
+    }
+    if (c === "{") {
+      let depth = 0;
+      while (i < n) {
+        const d = text[i]!;
+        if (d === '"' || d === "'") {
+          readString();
+          continue;
+        }
+        if (d === "\n") line++;
+        if (d === "{") depth++;
+        if (d === "}" && --depth === 0) {
+          i++;
+          return undefined;
+        }
+        i++;
+      }
+      throw error("unterminated inline table");
+    }
+    const start = i;
+    while (i < n && !/[,\]}\n#]/.test(text[i]!)) i++;
+    if (text.slice(start, i).trim() === "") throw error("missing value");
+    return undefined;
+  };
+  const readKey = (stop: RegExp): string => {
+    const parts: string[] = [];
+    for (;;) {
+      skipSpace(false);
+      if (text[i] === '"' || text[i] === "'") parts.push(readString());
+      else {
+        const start = i;
+        while (i < n && /[A-Za-z0-9_-]/.test(text[i]!)) i++;
+        if (i === start) throw error("expected a key");
+        parts.push(text.slice(start, i));
+      }
+      skipSpace(false);
+      if (text[i] === ".") i++;
+      else if (i < n && stop.test(text[i]!)) return parts.join(".");
+      else throw error("malformed key");
+    }
+  };
+
+  for (;;) {
+    skipSpace(true);
+    if (i >= n) break;
+    if (text[i] === "[") {
+      const array = text[i + 1] === "[";
+      i += array ? 2 : 1;
+      const name = readKey(/\]/);
+      i += array ? 2 : 1;
+      table = array ? new Map() : (tables.get(name) ?? new Map());
+      if (!array) tables.set(name, table);
+    } else {
+      const key = readKey(/=/);
+      i++;
+      skipSpace(false);
+      const value = readValue();
+      if (value !== undefined && !key.includes(".")) table.set(key, value);
+    }
+    skipSpace(false);
+    if (i < n && text[i] !== "\n") throw error("expected end of line");
+  }
+  return tables;
+}
+
+/** Matches a name against a glob with `*`, `?` and `[...]` / `[!...]`, like Python's fnmatch. */
+function globMatch(pattern: string, name: string): boolean {
+  let source = "";
+  for (let k = 0; k < pattern.length; k++) {
+    const c = pattern[k]!;
+    if (c === "*") source += ".*";
+    else if (c === "?") source += ".";
+    else if (c === "[" && pattern.indexOf("]", k + 2) > 0) {
+      const end = pattern.indexOf("]", k + 2);
+      let body = pattern.slice(k + 1, end);
+      if (body.startsWith("!")) body = `^${body.slice(1)}`;
+      source += `[${body.replace(/\\/g, "\\\\")}]`;
+      k = end;
+    } else source += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`, "s").test(name);
 }

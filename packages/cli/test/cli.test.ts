@@ -82,6 +82,26 @@ describe("invariantly CLI", () => {
       expect(run("check", "a.yaml", "b.yaml").status).toBe(2);
     });
 
+    it("[INV-08] exits 0 for a pytest-only repository whose rules all have active tests, 1 when one is only skipped", () => {
+      const pytestRepo = (source: string) => {
+        const file = write(valid);
+        writeFileSync(join(file, "..", "test_orders.py"), source);
+        return file;
+      };
+      const ok = run("check", pytestRepo(`import pytest\n\n@pytest.mark.invariant("INV-01")\ndef test_paid_first():\n    pass\n`));
+      expect(ok.status).toBe(0);
+      expect(ok.stdout).toContain("1 rule(s), each with an active test (1 test file(s))");
+
+      const skipped = run("check", pytestRepo(`@pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_paid_first(): pass\n`));
+      expect(skipped.status).toBe(1);
+      expect(skipped.stderr).toContain("INV-01  no active test (1 skipped or todo)");
+
+      const conditional = run("check", pytestRepo(`@pytest.mark.skipif(X, reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`), "--json");
+      expect(conditional.status).toBe(0);
+      expect(JSON.parse(conditional.stdout)).toMatchObject({ ok: true, testFileCount: 1, links: [{ file: "test_orders.py", test: "test_a" }] });
+      expect(conditional.stderr).toContain("test_orders.py:3: test_a: coverage depends on a runtime condition");
+    });
+
     it("[INV-08] prints exactly one JSON document with --json and keeps the exit code", () => {
       const file = repo(valid, `it("[INV-02] stale", () => {});`);
       const r = run("check", file, "--json");
