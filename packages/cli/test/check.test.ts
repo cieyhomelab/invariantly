@@ -211,6 +211,28 @@ describe("findPytestTests", () => {
     expect(py(source)).toEqual(["OrderChecks::test_a=INV-01:active", "More::test_b=INV-02:active"]);
   });
 
+  it.each([
+    ["a later redefinition replaces the marked test", `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n@pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["a skipped base class", `@pytest.mark.skip\nclass Base: pass\nclass TestChild(Base):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "inactive"],
+    ["a base class pytestmark", `class Base:\n    pytestmark = pytest.mark.skip\nclass Mid(Base): pass\nclass TestChild(Mid):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "inactive"],
+    ["a base class with __test__ = False", `class Base:\n    __test__ = False\nclass TestA(Base):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "none"],
+    ["statements joined by ';'", `import pytest; pytestmark = pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["pytestmark +=", `pytestmark = [pytest.mark.invariant("INV-01")]\npytestmark += [pytest.mark.skip]\ndef test_a(): pass`, "inactive"],
+    ["pytestmark.append", `pytestmark = [pytest.mark.invariant("INV-01")]\npytestmark.append(pytest.mark.skip)\ndef test_a(): pass`, "inactive"],
+    ["a concatenated pytestmark", `pytestmark = [pytest.mark.skip] + [pytest.mark.invariant("INV-01")]\ndef test_a(): pass`, "inactive"],
+    ["a Test class with __new__", `class TestA:\n    def __new__(cls): return super().__new__(cls)\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "none"],
+    ["an annotated __test__", `__test__: bool = False\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "none"],
+    ["a parenthesized decorator", `@(pytest.mark.skip)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["an imported skip at module level", `from pytest import skip\nskip("no db", allow_module_level=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+  ])("follows pytest's runtime result: %s", (_label, source, expected) => {
+    expect(py(source)).toEqual(expected === "none" ? [] : [expect.stringMatching(new RegExp(`=INV-01:${expected}$`))]);
+  });
+
+  it("raises no false lexical fault for valid raw f-strings", () => {
+    const tests = findPytestTests(`x = rf"a\\{{b"\ny = rf"\\d{n}"\nz = r"\\""\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`);
+    expect(tests.map((t) => t.name)).toEqual(["test_a"]);
+  });
+
   it("reads only positional string literals as ids, concatenating adjacent ones", () => {
     const source = `@pytest.mark.invariant("INV-" "01", RULE, f"INV-{n}", b"INV-03", reason="INV-04")\ndef test_a(): pass`;
     expect(py(source)).toEqual(["test_a=INV-01:active"]);
@@ -432,6 +454,32 @@ describe("check with pytest", () => {
       expect(warnings).toEqual(["tests/test_maybe.py:3: test_a: coverage depends on a runtime condition (skipif)"]);
     },
   );
+
+  it.each([
+    ["pytest.toml", `[pytest]\naddopts = ["-m", "not slow"]\n`],
+    [".pytest.toml", `[pytest]\naddopts = ["-m", "not slow"]\n`],
+    [".pytest.ini", `[pytest]\naddopts = -m "not slow"\n`],
+    ["pyproject.toml", `[tool]\npytest.ini_options.addopts = '-m "not slow"'\n`],
+    ["pyproject.toml", `[project]\ndescription = """Say "hi""""\n[tool.pytest.ini_options]\naddopts = "-m 'not slow'"\n`],
+    ["pytest.ini", `[pytest]\naddopts = -k "not \\"x\\"" -m "not slow"\n`],
+  ])("[INV-07] deselects marked pytest tests through %s", async (name, text) => {
+    const { result } = await run(["INV-01", "INV-02"], {
+      [name]: text,
+      "test_a.py": `@pytest.mark.slow\n@pytest.mark.invariant("INV-01")\ndef test_slow(): pass\n@pytest.mark.invariant("INV-02")\ndef test_fast(): pass\n`,
+    });
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
+  });
+
+  it("[INV-07] warns about pytest settings check does not evaluate", async () => {
+    const { result, warnings } = await run(["INV-01"], {
+      "pytest.ini": `[pytest]\npython_functions = check_*\naddopts = --ignore=tests -k smoke\n`,
+      "test_a.py": `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`,
+    });
+    expect(result.ok).toBe(true);
+    expect(warnings).toEqual([
+      "pytest.ini: python_functions, addopts --ignore, addopts -k not evaluated; Python coverage may include tests pytest does not select",
+    ]);
+  });
 
   it("[INV-07] uses only the first applicable configuration file and withholds Python coverage when it cannot be used", async () => {
     const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;

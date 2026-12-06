@@ -85,6 +85,9 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     if (!(error instanceof ConfigError)) throw error;
     warn(`${error.message}; Python tests supply no coverage`);
   }
+  if (pytest && pytest.ignored.length > 0) {
+    warn(`${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`);
+  }
   const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
   const links: TestLink[] = [];
@@ -481,15 +484,20 @@ function tokenizePython(src: string): { lines: PyLine[]; fault?: LexicalFault } 
     lineStart = at + 1;
   };
   const push = (tok: PyToken, start: number): void => {
-    if (current.length === 0) {
+    if (current.length === 0 && carryIndent !== undefined) {
+      indent = carryIndent;
+      carryIndent = undefined;
+    } else if (current.length === 0) {
       indent = 0;
       for (let k = lineStart; k < start; k++) indent = src[k] === "\t" ? indent + 8 - (indent % 8) : indent + 1;
     }
     current.push(tok);
   };
+  let carryIndent: number | undefined;
   const flush = (): void => {
     if (current.length > 0) lines.push({ indent, tokens: current });
     current = [];
+    carryIndent = undefined;
   };
 
   // Reads a string literal starting at the quote at `i`; returns its value (escapes approximated).
@@ -509,6 +517,12 @@ function tokenizePython(src: string): { lines: PyLine[]; fault?: LexicalFault } 
         if (next === "\r" && src[i + 2] === "\n") {
           newline(i + 2);
           i += 3;
+          continue;
+        }
+        if ((raw && next !== q && next !== "\\" && next !== "\n") || (formatted && next === "{")) {
+          // A raw backslash escapes only a quote, a backslash or a newline; `{` still opens a field.
+          value += c;
+          i++;
           continue;
         }
         if (next === "\n") newline(i + 1);
@@ -622,6 +636,14 @@ function tokenizePython(src: string): { lines: PyLine[]; fault?: LexicalFault } 
         push({ type: "num", value: src.slice(start, i), line, column, prefix: "" }, start);
       } else {
         const op = PY_OPS.find((o) => src.startsWith(o, i)) ?? c;
+        if (op === ";" && brackets.length === 0) {
+          // `a; b` is two statements at the same indentation.
+          const statementIndent = indent;
+          flush();
+          carryIndent = statementIndent;
+          i++;
+          continue;
+        }
         const tok: PyToken = { type: "op", value: op, line, column, prefix: "" };
         if (PY_CLOSE[op]) {
           brackets.push(tok);
@@ -663,10 +685,13 @@ interface PyScope {
   children: PyScope[];
   decorators: Mark[];
   pytestmark: Mark[];
-  /** `__test__ = False` in the body. */
-  notCollected: boolean;
+  /** `__test__ = False` / `True` in the body, if set. */
+  testFlag?: boolean;
+  /** Defines `__init__` or `__new__`. */
   hasInit: boolean;
   testCaseBase: boolean;
+  /** Base classes written as plain names, resolved against classes defined earlier in the file. */
+  bases: string[];
 }
 
 /** Index of the bracket closing the one at `open`, or -1. */
@@ -731,37 +756,36 @@ function readMark(tokens: PyToken[], start: number, end: number, line: number): 
   return { last: parts[parts.length - 1]!, literal, ids, line };
 }
 
-/** Marks assigned by `pytestmark = mark` or `pytestmark = [mark, …]` / `(mark, …)`. */
+/**
+ * Marks named anywhere in a statement on `pytestmark`: `= mark`, `= [mark, …]`, `+= […]`,
+ * `.append(mark)`, `= […] + […]`. Reading every mark in the statement errs toward inactive.
+ */
 function readPytestmark(tokens: PyToken[]): Mark[] | undefined {
-  if (tokens[0]?.value !== "pytestmark") return undefined;
-  let k = 1;
-  if (tokens[k]?.value === ":") {
-    while (k < tokens.length && tokens[k]!.value !== "=") k++;
+  const head = tokens[0];
+  if (head?.type !== "name" || head.value !== "pytestmark") return undefined;
+  const marks: Mark[] = [];
+  for (let k = 1; k < tokens.length; k++) {
+    if (tokens[k]!.type !== "name" || tokens[k - 1]!.value === ".") continue;
+    const mark = readMark(tokens, k, tokens.length, head.line);
+    if (mark) marks.push(mark);
   }
-  if (tokens[k]?.value !== "=") return undefined;
-  const start = k + 1;
-  const line = tokens[0].line;
-  const first = tokens[start];
-  if (first && (first.value === "[" || first.value === "(") && closing(tokens, start) === tokens.length - 1) {
-    return splitArgs(tokens, start + 1, tokens.length - 1)
-      .map(([a, b]) => readMark(tokens, a, b, line))
-      .filter((m): m is Mark => m !== undefined);
-  }
-  const mark = readMark(tokens, start, tokens.length, line);
-  return mark ? [mark] : [];
+  return marks;
 }
 
-/** True for a module-level `pytest.skip(…, allow_module_level=True)` or `raise …SkipTest`. */
+/** True for a module-level `pytest.skip(…, allow_module_level=True)` (any prefix) or `raise …SkipTest`. */
 function skipsModule(tokens: PyToken[]): boolean {
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k]!;
-    if (t.type === "name" && t.value === "raise") {
+    if (t.type !== "name" || tokens[k - 1]?.value === ".") continue;
+    if (t.value === "raise") {
       const { parts } = dottedName(tokens, k + 1, tokens.length);
       if (parts[parts.length - 1] === "SkipTest") return true;
+      continue;
     }
-    if (t.value === "pytest" && tokens[k + 1]?.value === "." && tokens[k + 2]?.value === "skip" && tokens[k + 3]?.value === "(") {
-      const close = closing(tokens, k + 3);
-      for (let a = k + 4; a < (close < 0 ? tokens.length : close) - 2; a++) {
+    const { parts, next } = dottedName(tokens, k, tokens.length);
+    if (parts[parts.length - 1] === "skip" && tokens[next]?.value === "(") {
+      const close = closing(tokens, next);
+      for (let a = next + 1; a < (close < 0 ? tokens.length : close) - 2; a++) {
         if (tokens[a]!.value === "allow_module_level" && tokens[a + 1]!.value === "=" && tokens[a + 2]!.value === "True") return true;
       }
     }
@@ -772,7 +796,7 @@ function skipsModule(tokens: PyToken[]): boolean {
 function scanPytest(source: string): PytestScan {
   const { lines, fault } = tokenizePython(source);
   const scope = (kind: PyScope["kind"], name: string, line: number, indent: number, parent?: PyScope): PyScope => ({
-    kind, name, line, indent, parent, children: [], decorators: [], pytestmark: [], notCollected: false, hasInit: false, testCaseBase: false,
+    kind, name, line, indent, parent, children: [], decorators: [], pytestmark: [], hasInit: false, testCaseBase: false, bases: [],
   });
   const module = scope("module", "", 0, -1);
   const stack: PyScope[] = [module];
@@ -785,7 +809,8 @@ function scanPytest(source: string): PytestScan {
     const head = tokens[0]!;
 
     if (head.value === "@") {
-      const mark = readMark(tokens, 1, tokens.length, head.line);
+      const wrapped = tokens[1]?.value === "(" && closing(tokens, 1) === tokens.length - 1;
+      const mark = readMark(tokens, wrapped ? 2 : 1, wrapped ? tokens.length - 1 : tokens.length, head.line);
       if (mark) pending.push(mark);
       continue;
     }
@@ -799,10 +824,12 @@ function scanPytest(source: string): PytestScan {
         const close = closing(tokens, at + 2);
         for (const [a, b] of splitArgs(tokens, at + 3, close < 0 ? tokens.length : close)) {
           const { parts, next } = dottedName(tokens, a, b);
-          if (next === b && parts[parts.length - 1]?.endsWith("TestCase")) s.testCaseBase = true;
+          if (next !== b) continue;
+          if (parts[parts.length - 1]!.endsWith("TestCase")) s.testCaseBase = true;
+          if (parts.length === 1) s.bases.push(parts[0]!);
         }
       }
-      if (keyword === "def" && name === "__init__" && owner.kind === "class") owner.hasInit = true;
+      if (keyword === "def" && (name === "__init__" || name === "__new__") && owner.kind === "class") owner.hasInit = true;
       owner.children.push(s);
       stack.push(s);
       pending = [];
@@ -812,8 +839,9 @@ function scanPytest(source: string): PytestScan {
     if (owner.kind !== "def") {
       const marks = readPytestmark(tokens);
       if (marks) owner.pytestmark.push(...marks);
-      if (head.value === "__test__" && tokens[1]?.value === "=" && tokens[2]?.value === "False" && tokens.length === 3) {
-        owner.notCollected = true;
+      const last = tokens[tokens.length - 1]!.value;
+      if (head.value === "__test__" && (tokens[1]?.value === "=" || tokens[1]?.value === ":") && tokens[tokens.length - 2]?.value === "=" && (last === "False" || last === "True")) {
+        owner.testFlag = last === "True";
       }
     }
     if (owner === module && skipsModule(tokens)) moduleSkipped = true;
@@ -824,8 +852,26 @@ function scanPytest(source: string): PytestScan {
   const isInactive = (marks: Mark[]): boolean => moduleSkipped || marks.some((m) => INACTIVATING.has(m.last));
   const ids = (marks: Mark[]): string[] => [...new Set(marks.flatMap((m) => m.ids))];
 
+  // A class with the classes it inherits from in this file (same-named classes defined earlier), nearest first.
+  const lineage = (s: PyScope, seen = new Set<PyScope>()): PyScope[] => {
+    if (seen.has(s)) return [];
+    seen.add(s);
+    return [
+      s,
+      ...s.bases.flatMap((base) => {
+        for (let p = s.parent; p; p = p.parent) {
+          const found = p.children.filter((c) => c.kind === "class" && c.name === base && c.line < s.line).pop();
+          if (found) return lineage(found, seen);
+        }
+        return [];
+      }),
+    ];
+  };
+
   const visit = (s: PyScope, inherited: Mark[], path: string[], collected: boolean): void => {
-    const own = [...s.decorators, ...s.pytestmark];
+    // Marks, __test__, __init__ and TestCase bases follow inheritance, as they do at runtime.
+    const line = s.kind === "class" ? lineage(s) : [s];
+    const own = line.flatMap((c) => [...c.decorators, ...c.pytestmark]);
     const marks = [...inherited, ...own];
     const name = s.kind === "module" ? "" : [...path, s.name].join("::");
     const active = !isInactive(marks);
@@ -838,7 +884,9 @@ function scanPytest(source: string): PytestScan {
 
     let eligible = false;
     if (s.kind === "class") {
-      eligible = collected && !s.notCollected && ((s.name.startsWith("Test") && !s.hasInit) || s.testCaseBase);
+      const testFlag = line.find((c) => c.testFlag !== undefined)?.testFlag;
+      const isTestCase = line.some((c) => c.testCaseBase);
+      eligible = collected && testFlag !== false && ((s.name.startsWith("Test") && !line.some((c) => c.hasInit)) || isTestCase);
     } else if (s.kind === "def") {
       eligible = collected && s.name.startsWith("test");
     }
@@ -854,8 +902,12 @@ function scanPytest(source: string): PytestScan {
         marks: [...new Set(marks.flatMap((m) => (m.literal ? [m.literal] : [])))],
       });
     }
-    const childCollected = s.kind === "module" ? !s.notCollected : s.kind === "class" && eligible;
-    for (const child of s.children) visit(child, marks, s.kind === "module" ? [] : [...path, s.name], childCollected);
+    const childCollected = s.kind === "module" ? s.testFlag !== false : s.kind === "class" && eligible;
+    // A later definition with the same name replaces an earlier one, as it does at runtime.
+    const lastIndex = new Map(s.children.map((c, k) => [c.name, k]));
+    s.children.forEach((child, k) =>
+      visit(child, marks, s.kind === "module" ? [] : [...path, s.name], childCollected && lastIndex.get(child.name) === k),
+    );
   };
   visit(module, [], [], true);
   return { tests, sites, fault };
@@ -873,12 +925,15 @@ interface PytestConfig {
   norecursedirs: string[];
   /** Mark name deselected by `addopts = -m "not NAME"`. */
   deselect?: string;
+  /** Settings present that `check` does not evaluate (they may deselect tests). */
+  ignored: string[];
 }
 
 const PYTEST_DEFAULTS: PytestConfig = {
   testpaths: [],
   pythonFiles: ["test_*.py", "*_test.py"],
   norecursedirs: ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}"],
+  ignored: [],
 };
 
 class ConfigError extends Error {}
@@ -888,7 +943,11 @@ type Settings = Map<string, string | string[]>;
 /** Reads the first applicable pytest configuration in `root`; throws ConfigError when it cannot be used. */
 async function readPytestConfig(root: string, present: Set<string>): Promise<PytestConfig> {
   const candidates: [string, (text: string) => Settings | undefined][] = [
+    // pytest's own precedence; pytest.toml, .pytest.toml, pytest.ini and .pytest.ini apply even when empty.
+    ["pytest.toml", (t) => parseToml(t).get("pytest") ?? new Map()],
+    [".pytest.toml", (t) => parseToml(t).get("pytest") ?? new Map()],
     ["pytest.ini", (t) => parseIni(t).get("pytest") ?? new Map()],
+    [".pytest.ini", (t) => parseIni(t).get("pytest") ?? new Map()],
     ["pyproject.toml", (t) => {
       const tables = parseToml(t);
       return tables.get("tool.pytest") ?? tables.get("tool.pytest.ini_options");
@@ -926,6 +985,7 @@ function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
     testpaths: list("testpaths") ?? [],
     pythonFiles: list("python_files") ?? PYTEST_DEFAULTS.pythonFiles,
     norecursedirs: list("norecursedirs") ?? PYTEST_DEFAULTS.norecursedirs,
+    ignored: ["python_functions", "python_classes"].filter((key) => settings.has(key)),
   };
   const args = list("addopts") ?? [];
   let expression: string | undefined;
@@ -936,6 +996,8 @@ function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
       expression = args[++k]!;
     } else if (arg.startsWith("-m")) {
       expression = arg.slice(2);
+    } else if (/^(-k|--ignore|--ignore-glob|--deselect)(=|$)/.test(arg) || (arg.startsWith("-k") && arg.length > 2)) {
+      config.ignored.push(`addopts ${arg.replace(/=.*/, "")}`);
     }
   }
   if (expression !== undefined) {
@@ -956,7 +1018,9 @@ function shellSplit(text: string): string[] {
       if (word !== undefined) words.push(word);
       word = undefined;
     } else if (c === "'" || c === '"') {
-      const end = text.indexOf(c, i + 1);
+      let end = i + 1;
+      while (end < text.length && text[end] !== c) end += c === '"' && text[end] === "\\" ? 2 : 1;
+      if (end >= text.length) end = -1;
       if (end < 0) throw new ConfigError(`unterminated quote in "${text.trim()}"`);
       word = (word ?? "") + text.slice(i + 1, end).replace(c === '"' ? /\\(["\\$`])/g : /$^/, "$1");
       i = end;
@@ -1011,6 +1075,7 @@ function stripIniComment(value: string): string {
 function parseToml(text: string): Map<string, Settings> {
   const tables = new Map<string, Settings>();
   let table = new Map<string, string | string[]>();
+  let tableName = "";
   tables.set("", table);
   const n = text.length;
   let i = 0;
@@ -1041,8 +1106,11 @@ function parseToml(text: string): Map<string, Settings> {
       if (i >= n) throw error("unterminated string");
       const c = text[i]!;
       if (triple ? text.startsWith(q + q + q, i) : c === q) {
-        i += triple ? 3 : 1;
-        return value;
+        // Up to two quotes may end a multi-line string's content right before its closing delimiter.
+        let extra = 0;
+        while (triple && extra < 2 && text[i + 3 + extra] === q) extra++;
+        i += (triple ? 3 : 1) + extra;
+        return value + q.repeat(extra);
       }
       if (c === "\n") {
         if (!triple) throw error("unterminated string");
@@ -1129,6 +1197,7 @@ function parseToml(text: string): Map<string, Settings> {
       const name = readKey(/\]/);
       i += array ? 2 : 1;
       table = array ? new Map() : (tables.get(name) ?? new Map());
+      tableName = array ? `[[${name}]]` : name;
       if (!array) tables.set(name, table);
     } else {
       const key = readKey(/=/);
@@ -1136,6 +1205,14 @@ function parseToml(text: string): Map<string, Settings> {
       skipSpace(false);
       const value = readValue();
       if (value !== undefined && !key.includes(".")) table.set(key, value);
+      else if (value !== undefined) {
+        // A dotted key such as `pytest.ini_options.addopts` under `[tool]` sets a key in a sub-table.
+        const parts = key.split(".");
+        const target = [tableName, ...parts.slice(0, -1)].filter((p) => p !== "").join(".");
+        const sub = tables.get(target) ?? new Map<string, string | string[]>();
+        tables.set(target, sub);
+        sub.set(parts[parts.length - 1]!, value);
+      }
     }
     skipSpace(false);
     if (i < n && text[i] !== "\n") throw error("expected end of line");
