@@ -2,7 +2,7 @@
 
 Source doc: .ai/specs/2026-12-06-check-base-contract-change.md
 Issue: #15 (E02-S03) · Spec PR: #35 (merged)
-Status: in-progress
+Status: complete
 
 ## Goal
 
@@ -63,17 +63,25 @@ Phase 1 and Phase 2 touch disjoint files and are implemented in parallel by disp
 
 ### Phase 2: Read-only git object reader
 
-- [ ] 2.1 git.ts discovery, refs and loose objects
-- [ ] 2.2 Pack files and alternates
-- [ ] 2.3 Merge base and tree diff
-- [ ] 2.4 Fail closed and read-only guards
+- [x] 2.1 git.ts discovery, refs and loose objects — 50e9f64
+- [x] 2.2 Pack files and alternates — 50e9f64
+- [x] 2.3 Merge base and tree diff — 50e9f64, bb6c9aa
+- [x] 2.4 Fail closed and read-only guards — bb6c9aa, 0e138af
 
 ### Phase 3: --base and the contract-change report
 
-- [ ] 3.1 --base flag and exit-2 cases
-- [ ] 3.2 contract-path reasons
-- [ ] 3.3 registry reasons
-- [ ] 3.4 marker-removed and skip-added reasons
-- [ ] 3.5 Human and JSON output for --base
-- [ ] 3.6 Docs and registry proposals
-- [ ] 3.7 Archive the Delta
+- [x] 3.1 --base flag and exit-2 cases — 6768386, 0e138af
+- [x] 3.2 contract-path reasons — 6768386, 0e138af
+- [x] 3.3 registry reasons — 6768386, 0e138af
+- [x] 3.4 marker-removed and skip-added reasons — 6768386, 0e138af
+- [x] 3.5 Human and JSON output for --base — 0e138af, 9ef0e31
+- [x] 3.6 Docs and registry proposals — 2717102
+- [x] 3.7 Archive the Delta — c82c7ce
+
+## Implementation notes
+
+- Phases 1 and 2 ran as parallel sub-tasks on disjoint files and were merged after review; Phase 3 was done in the parent.
+- `--base` is computed in `index.ts` (before coverage, so an unknown ref prints no report) rather than through `checkFile(options.base)` as the spec sketched: `check.ts` would otherwise import `base.ts`, which imports `check.ts`, and the `[INV-05]` import pin on `check.ts` would have to widen. Behaviour is identical; `check.ts` is not a package export.
+- Which changed files count as tests uses today's discovery rules and the pytest configuration in the working tree (what coverage uses), not the pytest config blob at `HEAD`; they differ only with an uncommitted pytest config edit.
+- Human wording adopts prototype PA-01 (`⚑ contract-change since <ref>: N reason(s)` / `✔ no contract change since <ref>`) and PA-11 (`base ref not found: <ref> …; fetch it first, e.g. git fetch origin <name>`).
+- `mergeBase` on a criss-cross history picks one of `git merge-base --all` (newest committer date, then lowest id).
