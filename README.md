@@ -4,7 +4,7 @@
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format and checks that every rule has a vitest test. Repository analysis with agents, test generation, the CI checker and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format and checks that every rule has a vitest or pytest test. Repository analysis with agents, test generation, the CI checker and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -27,6 +27,8 @@ npx @invariantly/cli check path/to/invariants.yaml --json
 ```
 
 A test guards a rule when its name, or the name of an enclosing `describe`, carries the rule id in brackets: `it("[INV-02] reports every missing field", …)`. `check` validates the registry first, then scans every `*.test.*` and `*.spec.*` file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under the registry's directory, skipping `node_modules`, `dist`, `build`, `coverage` and dot-directories. It reports, in one run, every rule without an active test (a test that is skipped, todo, has no body or sits in a skipped `describe` does not count) and every marker that names a rule not in the registry.
+
+pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.mark.invariant("INV-02")`. `check` reads the markers as text and combines them with vitest markers in one report. See [docs/format.md](docs/format.md#linking-tests-to-rules) for what is supported.
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
@@ -61,7 +63,7 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 
 ## Roadmap
 
-- `check` for pytest (`@pytest.mark.invariant`) and a report of contract changes in a pull request.
+- A report of contract changes in a pull request.
 - Adapters: pytest (with Hypothesis, on your consent) and vitest (with fast-check).
 - `analyze` / `propose`: agents read the repository and propose rules for you to approve.
 - `generate`: graph, architecture, property and stateful tests, each with a self-test that catches a planted violation.
