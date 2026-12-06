@@ -26,7 +26,29 @@ Version 0 is a draft. It may change before 1.0; every change will bump `version`
 
 ## Linking tests to rules
 
-A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links vitest tests to rules today and fails when a rule has no active test (skipped and todo tests do not count) or a marker names a rule that does not exist; pytest support is planned.
+A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links tests to rules and fails when a rule has no active test or a marker names a rule that does not exist. It reads files as text and never runs Python or pytest.
+
+### vitest
+
+Skipped and todo tests do not count as active tests.
+
+### pytest
+
+**Marker.** Only the literal spelling `@pytest.mark.invariant("INV-02")` is read. Aliases (`from pytest import mark`, `inv = pytest.mark.invariant`) are ignored, so a test marked through an alias shows up as untested. One marker may list several ids (`invariant("INV-01", "INV-02")`) and a test may carry several markers; each id links. Only positional string literals count as ids; a variable, f-string or keyword is ignored.
+
+**Scopes.** A marker applies to a test function, or to every test in a `Test*` class (nested classes included) when it decorates the class. Classes with a base whose name ends in `TestCase` (`TestCase`, `unittest.TestCase`) are also collected. Base classes defined earlier in the same file are followed, so their marks, `pytestmark`, `__test__` and `__init__` apply to subclasses as they do at runtime; imports are not resolved. A later `def` or `class` with the same name replaces an earlier one. `pytestmark = pytest.mark.invariant(…)` at module or class level (alone, in a list or tuple, or added with `+=`, `.append` or `+`) applies to every collected test in that scope. A marker on a non-test function (a fixture, a helper) links nothing, but its ids are still checked against the registry.
+
+**Skips.** A test, its class or its module is inactive when a decorator or `pytestmark` entry has a last dotted name of `skip`, `xfail`, `skipIf`, `skipUnless` or `expectedFailure`, with any prefix (`pytest.mark.skip`, `mark.skip`, `unittest.skip`, a bare `@skip`) and any arguments. A rule guarded only by inactive tests is reported untested. `skipif` counts as active but `check` warns on stderr that coverage depends on a runtime condition; the condition is not evaluated. A module is inactive when it calls `pytest.skip(…, allow_module_level=True)` or raises `SkipTest` at module level. A module or class with `__test__ = False`, and a `Test*` class that defines `__init__`, are not collected by pytest and link nothing.
+
+**Discovery.** `check` scans `test_*.py` and `*_test.py` under the registry's directory, or the files matched by the supported configuration below. `conftest.py` is never a test file. Python files under a `venv` or `site-packages` path segment are excluded, and the existing skips (dot-directories, `node_modules`, `dist`, `build`, `coverage`) apply.
+
+**Configuration.** `check` reads the first of `pytest.toml` and `.pytest.toml` (`[pytest]`), `pytest.ini` and `.pytest.ini` (`[pytest]`; these four apply even when empty), `pyproject.toml` (`[tool.pytest]`, then `[tool.pytest.ini_options]`), `tox.ini` (`[pytest]`) and `setup.cfg` (`[tool:pytest]`) in the registry's directory; files are not merged. It applies `testpaths` (globs allowed; when none of them exists, the registry's directory is used, as pytest does), `python_files` (basename globs), `norecursedirs` (directory basename globs below each testpath; pytest's defaults such as `*.egg` and `venv` apply when it is unset) and an `addopts` that contains a single `-m "not NAME"` (the last `-m` wins); tests with that mark are deselected and give no coverage. `python_functions`, `python_classes`, and `-k`, `--ignore`, `--ignore-glob` or `--deselect` in `addopts` are not evaluated; `check` warns on stderr when they are set. An unsupported `-m` expression or malformed configuration prints a diagnostic on stderr and withholds all Python coverage; vitest files are still scanned.
+
+**Lexical faults.** If a Python file has an unterminated string or unbalanced brackets, `check` prints `file:line:column` of the first fault on stderr and the file supplies no coverage. Unknown ids in complete markers before the fault are still reported.
+
+**Report.** In `check --json`, `links[].test` is the pytest node path (`Class::Nested::test_name`, or `test_name`), so you can run `pytest file::name`; `line` is the `def` or `class` line, not the decorator. The file counts toward `testFileCount`.
+
+**Known limits.** `check` does not see runtime skips inside a test body, `pytest.importorskip`, marks added by `conftest.py` hooks, command-line or environment options, or aliased markers. A marked test that pytest skips or deselects at runtime for those reasons counts as active.
 
 ```bash
 npx @invariantly/cli check [file] [--json]

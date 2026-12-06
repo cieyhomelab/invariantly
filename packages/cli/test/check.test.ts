@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkFile, findTests } from "../src/check.js";
+import { checkFile, findPytestTests, findTests } from "../src/check.js";
 
 const schema = JSON.parse(
   readFileSync(new URL("../schema/invariants.v0.schema.json", import.meta.url), "utf8"),
@@ -63,6 +63,179 @@ describe("findTests", () => {
   it("reports the line of each test", () => {
     const found = findTests(`\n\nit("[INV-01] a", () => {});\n/* x\n y */\ntest("[INV-02] b", () => {});`);
     expect(found.map((t) => t.line)).toEqual([3, 6]);
+  });
+});
+
+const py = (source: string) =>
+  findPytestTests(source)
+    .filter((t) => t.kind === "test")
+    .map((t) => `${t.name}=${t.markers.join(",")}:${t.active ? "active" : "inactive"}`);
+
+describe("findPytestTests", () => {
+  it("ignores markers inside comments, strings and docstrings", () => {
+    const source = [
+      `# @pytest.mark.invariant("INV-01")`,
+      `NOTE = '@pytest.mark.invariant("INV-02")'`,
+      `RAW = rb"@pytest.mark.invariant('INV-03')"`,
+      `DOC = """`,
+      `@pytest.mark.invariant("INV-04")`,
+      `def test_fake(): pass`,
+      `"""`,
+      `F = f"{x!r:>{width}} {d['k']} @pytest.mark.invariant('INV-05')"`,
+      `@pytest.mark.invariant("INV-06")`,
+      `def test_real():`,
+      `    """@pytest.mark.invariant("INV-07")"""`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_real=INV-06:active"]);
+  });
+
+  it("reports the line of the def, not the decorator, across triple-quoted strings", () => {
+    const source = `'''\nline 2\n'''\n\n@pytest.mark.invariant("INV-01")\n@pytest.mark.slow\ndef test_a():\n    x = (1,\n         2)\n\nclass TestB:\n    @pytest.mark.invariant(\n        "INV-02",\n    )\n    async def test_c(self): ...\n`;
+    expect(findPytestTests(source).map((t) => `${t.name}:${t.line}`)).toEqual(["test_a:7", "TestB:11", "TestB::test_c:15"]);
+  });
+
+  it("links functions, class methods and nested classes, with every id and marker", () => {
+    const source = [
+      `@pytest.mark.invariant("INV-01", "INV-02")`,
+      `@pytest.mark.invariant("INV-03")`,
+      `def test_many(): pass`,
+      `@pytest.mark.invariant("INV-04")`,
+      `class TestOuter:`,
+      `    def test_one(self): pass`,
+      `    def helper(self): pass`,
+      `    class TestInner:`,
+      `        @pytest.mark.invariant("INV-05")`,
+      `        def test_two(self): pass`,
+      `    class Inner:`,
+      `        def test_three(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual([
+      "test_many=INV-01,INV-02,INV-03:active",
+      "TestOuter::test_one=INV-04:active",
+      "TestOuter::TestInner::test_two=INV-04,INV-05:active",
+    ]);
+  });
+
+  it("applies pytestmark at module and class level: single, list and tuple", () => {
+    const source = [
+      `pytestmark = pytest.mark.invariant("INV-01")`,
+      `def test_a(): pass`,
+      `class TestB:`,
+      `    pytestmark = [pytest.mark.invariant("INV-02"), pytest.mark.slow]`,
+      `    def test_b(self): pass`,
+      `class TestC:`,
+      `    pytestmark = (pytest.mark.invariant("INV-03"),)`,
+      `    def test_c(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_a=INV-01:active", "TestB::test_b=INV-01,INV-02:active", "TestC::test_c=INV-01,INV-03:active"]);
+  });
+
+  it.each([
+    ["@pytest.mark.skip", `@pytest.mark.skip(reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["@mark.skip alias", `@mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["bare @skip", `@skip("later")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["strict xfail", `@pytest.mark.xfail(strict=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["unittest.skipIf", `@unittest.skipIf(True, "x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["unittest.skipUnless", `@unittest.skipUnless(False, "x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["expectedFailure", `@unittest.expectedFailure\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["a skipped class", `@pytest.mark.skip\nclass TestA:\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["class pytestmark", `class TestA:\n    pytestmark = pytest.mark.skip\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["module pytestmark list", `pytestmark = [pytest.mark.skip, pytest.mark.invariant("INV-01")]\ndef test_a(): pass`],
+    ["module-level pytest.skip", `import pytest\npytest.skip("no db", allow_module_level=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["module-level raise SkipTest", `import unittest\nif True:\n    raise unittest.SkipTest("x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+  ])("makes a test inactive: %s", (_label, source) => {
+    expect(py(source)).toEqual([expect.stringMatching(/=INV-01:inactive$/)]);
+  });
+
+  it("keeps skipif tests active but conditional, and parametrize marks out of it", () => {
+    const tests = findPytestTests(
+      [
+        `@pytest.mark.skipif(sys.platform == "win32", reason="posix")`,
+        `@pytest.mark.invariant("INV-01")`,
+        `def test_a(): pass`,
+        `@pytest.mark.parametrize("x", [1, pytest.param(2, marks=pytest.mark.skip)])`,
+        `@pytest.mark.invariant("INV-02")`,
+        `def test_b(x): pass`,
+        `def test_c(): pytest.skip("runtime")`,
+      ].join("\n"),
+    );
+    expect(tests.map((t) => [t.name, t.active, t.conditional, t.marks])).toEqual([
+      ["test_a", true, true, ["skipif", "invariant"]],
+      ["test_b", true, false, ["parametrize", "invariant"]],
+      ["test_c", true, false, []],
+    ]);
+  });
+
+  it("collects nothing pytest does not collect", () => {
+    const source = [
+      `class TestInit:`,
+      `    def __init__(self): pass`,
+      `    @pytest.mark.invariant("INV-01")`,
+      `    def test_a(self): pass`,
+      `class TestOff:`,
+      `    __test__ = False`,
+      `    @pytest.mark.invariant("INV-02")`,
+      `    def test_b(self): pass`,
+      `class Helpers:`,
+      `    @pytest.mark.invariant("INV-03")`,
+      `    def test_c(self): pass`,
+      `@pytest.fixture`,
+      `@pytest.mark.invariant("INV-04")`,
+      `def make_order(): pass`,
+      `def test_outer():`,
+      `    @pytest.mark.invariant("INV-05")`,
+      `    def test_inner(): pass`,
+      `@mark.invariant("INV-06")`,
+      `def test_alias(): pass`,
+      `inv = pytest.mark.invariant("INV-07")`,
+      `@inv`,
+      `def test_alias_two(): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_outer=:active", "test_alias=:active", "test_alias_two=:active"]);
+    expect(py(`__test__ = False\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`)).toEqual([]);
+  });
+
+  it("collects classes with a direct base ending in TestCase, even with __init__", () => {
+    const source = [
+      `class OrderChecks(unittest.TestCase):`,
+      `    @pytest.mark.invariant("INV-01")`,
+      `    def test_a(self): pass`,
+      `class More(TestCase, metaclass=Meta):`,
+      `    def __init__(self, *a): super().__init__(*a)`,
+      `    @pytest.mark.invariant("INV-02")`,
+      `    def test_b(self): pass`,
+      `class Aliased(Base):`,
+      `    @pytest.mark.invariant("INV-03")`,
+      `    def test_c(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["OrderChecks::test_a=INV-01:active", "More::test_b=INV-02:active"]);
+  });
+
+  it.each([
+    ["a later redefinition replaces the marked test", `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n@pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["a skipped base class", `@pytest.mark.skip\nclass Base: pass\nclass TestChild(Base):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "inactive"],
+    ["a base class pytestmark", `class Base:\n    pytestmark = pytest.mark.skip\nclass Mid(Base): pass\nclass TestChild(Mid):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "inactive"],
+    ["a base class with __test__ = False", `class Base:\n    __test__ = False\nclass TestA(Base):\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "none"],
+    ["statements joined by ';'", `import pytest; pytestmark = pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["pytestmark +=", `pytestmark = [pytest.mark.invariant("INV-01")]\npytestmark += [pytest.mark.skip]\ndef test_a(): pass`, "inactive"],
+    ["pytestmark.append", `pytestmark = [pytest.mark.invariant("INV-01")]\npytestmark.append(pytest.mark.skip)\ndef test_a(): pass`, "inactive"],
+    ["a concatenated pytestmark", `pytestmark = [pytest.mark.skip] + [pytest.mark.invariant("INV-01")]\ndef test_a(): pass`, "inactive"],
+    ["a Test class with __new__", `class TestA:\n    def __new__(cls): return super().__new__(cls)\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`, "none"],
+    ["an annotated __test__", `__test__: bool = False\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "none"],
+    ["a parenthesized decorator", `@(pytest.mark.skip)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+    ["an imported skip at module level", `from pytest import skip\nskip("no db", allow_module_level=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`, "inactive"],
+  ])("follows pytest's runtime result: %s", (_label, source, expected) => {
+    expect(py(source)).toEqual(expected === "none" ? [] : [expect.stringMatching(new RegExp(`=INV-01:${expected}$`))]);
+  });
+
+  it("raises no false lexical fault for valid raw f-strings", () => {
+    const tests = findPytestTests(`x = rf"a\\{{b"\ny = rf"\\d{n}"\nz = r"\\""\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`);
+    expect(tests.map((t) => t.name)).toEqual(["test_a"]);
+  });
+
+  it("reads only positional string literals as ids, concatenating adjacent ones", () => {
+    const source = `@pytest.mark.invariant("INV-" "01", RULE, f"INV-{n}", b"INV-03", reason="INV-04")\ndef test_a(): pass`;
+    expect(py(source)).toEqual(["test_a=INV-01:active"]);
   });
 });
 
@@ -137,6 +310,25 @@ describe("check", () => {
     expect(result).toMatchObject({ ok: true, testFileCount: 1 });
   });
 
+  it("discovers JS test files as before, and pytest files outside venv and site-packages", async () => {
+    const marked = `@pytest.mark.invariant("INV-01")\ndef test_x(): pass\n`;
+    const file = repo(["INV-01"], {
+      "a.test.ts": `it("[INV-01] a", () => {});`,
+      "b.spec.js": `it("[INV-01] b", () => {});`,
+      "venv/c.test.ts": `it("[INV-01] c", () => {});`,
+      ".venv/d.test.ts": `it("[INV-01] d", () => {});`,
+      "test_e.py": marked,
+      "venv/test_f.py": marked,
+      "lib/site-packages/test_g.py": marked,
+      ".tox/test_h.py": marked,
+      "conftest.py": marked,
+      "helpers.py": marked,
+    });
+    const result = await checkFile(file, schema);
+    expect(result.testFileCount).toBe(4);
+    expect([...new Set(result.links.map((l) => l.file))]).toEqual(["a.test.ts", "b.spec.js", "venv/c.test.ts", "test_e.py"]);
+  });
+
   it("reports validate problems and links nothing when the registry is invalid", async () => {
     const file = repo(["INV-01", "INV-01"], { "test/a.test.ts": `it("[INV-05] x", () => {});` });
     const result = await checkFile(file, schema);
@@ -151,6 +343,221 @@ describe("check", () => {
     for (const id of ["INV-01", "INV-02", "INV-03", "INV-04"]) {
       expect(result.links.some((l) => l.id === id && l.active)).toBe(true);
     }
+  });
+});
+
+describe("check with pytest", () => {
+  const run = async (ids: string[], files: Record<string, string>) => {
+    const warnings: string[] = [];
+    const result = await checkFile(repo(ids, files), schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings };
+  };
+
+  it('[INV-07] links a pytest test function marked invariant("INV-02")', async () => {
+    const { result, warnings } = await run(["INV-02"], {
+      "tests/test_orders.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_paid_first():\n    assert True\n`,
+    });
+    expect(result).toMatchObject({ ok: true, untested: [], unknownMarkers: [], testFileCount: 1 });
+    expect(result.links).toEqual([{ id: "INV-02", file: "tests/test_orders.py", line: 4, test: "test_paid_first", active: true }]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("[INV-07] a marker on a pytest test class covers every test in it", async () => {
+    const { result } = await run(["INV-01"], {
+      "test_a.py": `@pytest.mark.invariant("INV-01")\nclass TestOrders:\n    def test_a(self): pass\n    class TestNested:\n        def test_b(self): pass\n`,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.links.map((l) => l.test)).toEqual(["TestOrders::test_a", "TestOrders::TestNested::test_b"]);
+  });
+
+  it("[INV-07] several ids in one pytest marker, and several markers on one test, each count", async () => {
+    const { result } = await run(["INV-01", "INV-02", "INV-03"], {
+      "test_a.py": `@pytest.mark.invariant("INV-01", "INV-02")\n@pytest.mark.invariant("INV-03")\ndef test_a(): pass\n`,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.links.map((l) => l.id)).toEqual(["INV-01", "INV-02", "INV-03"]);
+  });
+
+  it("[INV-07] reports the file and line of a pytest marker that names an unknown rule", async () => {
+    const { result } = await run(["INV-01"], {
+      "tests/test_a.py": [
+        `pytestmark = pytest.mark.invariant("INV-08")`,
+        `@pytest.mark.invariant("INV-01")`,
+        `def test_ok(): pass`,
+        `class TestX:`,
+        `    @pytest.mark.invariant("INV-2")`,
+        `    def test_stale(self): pass`,
+        `@pytest.fixture`,
+        `@pytest.mark.invariant("INV-09")`,
+        `def make_order(): pass`,
+      ].join("\n"),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.unknownMarkers).toEqual([
+      { id: "INV-08", file: "tests/test_a.py", line: 1, test: "pytestmark", active: true },
+      { id: "INV-2", file: "tests/test_a.py", line: 6, test: "TestX::test_stale", active: true },
+      { id: "INV-09", file: "tests/test_a.py", line: 9, test: "make_order", active: true },
+    ]);
+  });
+
+  it.each([
+    ["function", `@pytest.mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["function, xfail", `@pytest.mark.xfail(strict=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["function, bare @skip alias", `from unittest import skip\n@skip("x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["class", `@mark.skip\nclass TestA:\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["class pytestmark", `class TestA:\n    pytestmark = [pytest.mark.xfail]\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["module pytestmark", `pytestmark = (pytest.mark.skip, pytest.mark.invariant("INV-01"))\ndef test_a(): pass`],
+    ["unittest", `class T(unittest.TestCase):\n    @unittest.skipUnless(HAS_DB, "db")\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+  ])("[INV-07] does not count a pytest test that is also skip / xfail: %s", async (_label, source) => {
+    const { result } = await run(["INV-01"], { "test_a.py": source });
+    expect(result.ok).toBe(false);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+  });
+
+  it("[INV-07] does not count tests in a module skipped at module level, or in a class pytest does not collect", async () => {
+    const marked = (id: string) => `@pytest.mark.invariant("${id}")\ndef test_a(): pass\n`;
+    const { result } = await run(["INV-01", "INV-02", "INV-03", "INV-04", "INV-05"], {
+      "test_a.py": `pytest.skip("no db", allow_module_level=True)\n${marked("INV-01")}`,
+      "test_b.py": `try:\n    import db\nexcept ImportError:\n    raise unittest.SkipTest("no db")\n${marked("INV-02")}`,
+      "test_c.py": `__test__ = False\n${marked("INV-03")}`,
+      "test_d.py": `class TestD:\n    def __init__(self): pass\n    @pytest.mark.invariant("INV-04")\n    def test_a(self): pass\n`,
+      "test_e.py": `class TestE:\n    __test__ = False\n    @pytest.mark.invariant("INV-05")\n    def test_a(self): pass\n`,
+    });
+    expect(result.untested.map((r) => `${r.id}:${r.skipped}`)).toEqual(["INV-01:1", "INV-02:1", "INV-03:0", "INV-04:0", "INV-05:0"]);
+    expect(result.unknownMarkers).toEqual([]);
+  });
+
+  const configs: [string, string, string][] = [
+    ["pytest.ini", "[pytest]", "testpaths = tests\npython_files = test_*.py check_*.py\nnorecursedirs = fixtures\naddopts = -q -m \"not slow\""],
+    ["pyproject.toml", "[tool.pytest.ini_options]", `testpaths = ["tests"]\npython_files = ["test_*.py", "check_*.py"]\nnorecursedirs = ["fixtures"]\naddopts = '-q -m "not slow"'`],
+    ["pyproject.toml", "[tool.pytest]", `testpaths = ["tests"]\npython_files = [\n  "test_*.py",  # default\n  "check_*.py",\n]\nnorecursedirs = ["fixtures"]\naddopts = ["-q", "-m", "not slow"]`],
+    ["tox.ini", "[pytest]", "testpaths =\n    tests\npython_files =\n    test_*.py\n    check_*.py\nnorecursedirs = fixtures\naddopts = -q -m 'not slow'"],
+    ["setup.cfg", "[tool:pytest]", "testpaths = tests\npython_files = test_*.py check_*.py\nnorecursedirs = fixtures\naddopts = -q -m \"not slow\""],
+  ];
+  it.each(configs)(
+    "[INV-07] credits pytest tests selected by static configuration and warns on skipif: %s %s",
+    async (name, header, body) => {
+      const marked = (id: string, extra = "") => `${extra}@pytest.mark.invariant("${id}")\ndef test_a(): pass\n`;
+      const { result, warnings } = await run(["INV-01", "INV-02", "INV-03", "INV-04", "INV-05", "INV-06", "INV-07", "INV-08"], {
+        [name]: `${header}\n${body}\n`,
+        "tests/test_ok.py": marked("INV-01"),
+        "tests/check_orders.py": marked("INV-02"),
+        "examples/test_outside_testpaths.py": marked("INV-03"),
+        "tests/orders_test.py": marked("INV-04"),
+        "tests/fixtures/test_pruned.py": marked("INV-05"),
+        "tests/test_slow.py": marked("INV-06", "@pytest.mark.slow\n"),
+        "tests/test_skipped.py": marked("INV-07", "@pytest.mark.skip\n"),
+        "tests/test_maybe.py": marked("INV-08", `@pytest.mark.skipif(sys.platform == "win32", reason="posix")\n`),
+      });
+      expect(result.untested.map((r) => `${r.id}:${r.skipped}`)).toEqual(["INV-03:0", "INV-04:0", "INV-05:0", "INV-06:0", "INV-07:1"]);
+      expect(result.testFileCount).toBe(5);
+      expect(warnings).toEqual(["tests/test_maybe.py:3: test_a: coverage depends on a runtime condition (skipif)"]);
+    },
+  );
+
+  it.each([
+    ["pytest.toml", `[pytest]\naddopts = ["-m", "not slow"]\n`],
+    [".pytest.toml", `[pytest]\naddopts = ["-m", "not slow"]\n`],
+    [".pytest.ini", `[pytest]\naddopts = -m "not slow"\n`],
+    ["pyproject.toml", `[tool]\npytest.ini_options.addopts = '-m "not slow"'\n`],
+    ["pyproject.toml", `[project]\ndescription = """Say "hi""""\n[tool.pytest.ini_options]\naddopts = "-m 'not slow'"\n`],
+    ["pytest.ini", `[pytest]\naddopts = -k "not \\"x\\"" -m "not slow"\n`],
+  ])("[INV-07] deselects marked pytest tests through %s", async (name, text) => {
+    const { result } = await run(["INV-01", "INV-02"], {
+      [name]: text,
+      "test_a.py": `@pytest.mark.slow\n@pytest.mark.invariant("INV-01")\ndef test_slow(): pass\n@pytest.mark.invariant("INV-02")\ndef test_fast(): pass\n`,
+    });
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
+  });
+
+  it("[INV-07] warns about pytest settings check does not evaluate", async () => {
+    const { result, warnings } = await run(["INV-01"], {
+      "pytest.ini": `[pytest]\npython_functions = check_*\naddopts = --ignore=tests -k smoke\n`,
+      "test_a.py": `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`,
+    });
+    expect(result.ok).toBe(true);
+    expect(warnings).toEqual([
+      "pytest.ini: python_functions, addopts --ignore, addopts -k not evaluated; Python coverage may include tests pytest does not select",
+    ]);
+  });
+
+  it("[INV-07] uses only the first applicable configuration file and withholds Python coverage when it cannot be used", async () => {
+    const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;
+    const first = await run(["INV-01"], {
+      "pyproject.toml": `[project]\nname = "x"\n`,
+      "tox.ini": "[pytest]\ntestpaths = tests\n",
+      "setup.cfg": "[tool:pytest]\ntestpaths = elsewhere\n",
+      "tests/test_a.py": marked,
+    });
+    expect(first.result.ok).toBe(true);
+
+    for (const [name, text] of [
+      ["pytest.ini", `[pytest]\naddopts = -m "smoke and not slow"\n`],
+      ["pytest.ini", `[pytest]\naddopts = -m "not slow\n`],
+      ["pyproject.toml", `[tool.pytest.ini_options]\ntestpaths = ["tests"\n`],
+    ]) {
+      const { result, warnings } = await run(["INV-01", "INV-02"], {
+        [name!]: text!,
+        "tests/test_a.py": marked,
+        "a.test.ts": `it("[INV-02] still scanned", () => {});`,
+      });
+      expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
+      expect(result.testFileCount).toBe(1);
+      expect(warnings).toEqual([expect.stringMatching(new RegExp(`^${name!.replace(".", "\\.")}: .*; Python tests supply no coverage$`))]);
+    }
+  });
+
+  it("[INV-07] withholds file coverage and reports the first Python lexical fault", async () => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], {
+      "tests/test_broken.py": [
+        `@pytest.mark.invariant("INV-01")`,
+        `def test_ok(): pass`,
+        `@pytest.mark.invariant("INV-77")`,
+        `def test_stale(): pass`,
+        `def test_bad():`,
+        `    x = "never closed`,
+        `    y = (1, 2`,
+      ].join("\n"),
+      "tests/test_unclosed.py": `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\nx = foo(1,\n  [2, 3]\n`,
+      "tests/test_good.py": `@pytest.mark.invariant("INV-02")\ndef test_a(): pass\n`,
+    });
+    expect(result.untested.map((r) => `${r.id}:${r.skipped}`)).toEqual(["INV-01:0"]);
+    expect(result.unknownMarkers.map((m) => `${m.file}:${m.line}:${m.id}`)).toEqual(["tests/test_broken.py:4:INV-77"]);
+    expect(result.testFileCount).toBe(3);
+    expect(warnings).toEqual([
+      "tests/test_broken.py:6:9: unterminated string; this file supplies no coverage",
+      "tests/test_unclosed.py:3:8: '(' was never closed; this file supplies no coverage",
+    ]);
+  });
+
+  it("[INV-07] credits methods in Test-prefixed classes and direct bases ending in TestCase", async () => {
+    const { result } = await run(["INV-01", "INV-02", "INV-03"], {
+      "test_a.py": [
+        `class TestOrders:`,
+        `    @pytest.mark.invariant("INV-01")`,
+        `    def test_a(self): pass`,
+        `class OrderChecks(unittest.TestCase):`,
+        `    @pytest.mark.invariant("INV-02")`,
+        `    def test_b(self): pass`,
+        `from unittest import TestCase as Base`,
+        `class AliasChecks(Base):`,
+        `    @pytest.mark.invariant("INV-03")`,
+        `    def test_c(self): pass`,
+      ].join("\n"),
+    });
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-03"]);
+    expect(result.links.map((l) => l.test)).toEqual(["TestOrders::test_a", "OrderChecks::test_b"]);
+  });
+
+  it("[INV-07] combines vitest and pytest markers in one report", async () => {
+    const { result } = await run(["INV-01", "INV-02", "INV-03"], {
+      "web/orders.test.ts": `it("[INV-01] paid first", () => {}); it("[INV-09] stale", () => {});`,
+      "api/tests/test_orders.py": `@pytest.mark.invariant("INV-02")\ndef test_paid(): pass\n@pytest.mark.invariant("INV-08")\ndef test_stale(): pass\n`,
+    });
+    expect(result.testFileCount).toBe(2);
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-03"]);
+    expect(result.links.map((l) => `${l.file}:${l.id}`)).toEqual(["web/orders.test.ts:INV-01", "api/tests/test_orders.py:INV-02"]);
+    expect(result.unknownMarkers.map((m) => `${m.file}:${m.id}`)).toEqual(["api/tests/test_orders.py:INV-08", "web/orders.test.ts:INV-09"]);
   });
 });
 
@@ -175,6 +582,21 @@ describe("check is read-only and offline", () => {
 
   const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
   const imports = (text: string) => [...text.matchAll(/^\s*import\s[^"']*["']([^"']+)["']/gm)].map((m) => m[1]);
+
+  it("[INV-05] never runs Python or installs anything when scanning pytest files", async () => {
+    const sentinel = (name: string) =>
+      `import pathlib, subprocess\npathlib.Path(__file__).with_name("${name}").write_text("x")\nsubprocess.run(["pip", "install", "hypothesis"])\n`;
+    const file = repo(["INV-01"], {
+      "tests/conftest.py": sentinel("RAN_CONFTEST"),
+      "tests/test_a.py": `${sentinel("RAN_TEST")}import pytest\n\n@pytest.mark.invariant("INV-01")\ndef test_a():\n    pass\n`,
+      "pyproject.toml": `[tool.pytest.ini_options]\naddopts = "-p hypothesis"\n`,
+    });
+    const root = join(file, "..");
+    const before = snapshot(root);
+    const result = await checkFile(file, schema);
+    expect(result.ok).toBe(true);
+    expect(snapshot(root)).toEqual(before);
+  });
 
   it("[INV-05] check.ts can only read: it imports no write, process or code-loading API", () => {
     const text = source("check.ts");

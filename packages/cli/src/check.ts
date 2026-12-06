@@ -3,7 +3,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { parse } from "yaml";
 import { validateText, type Problem } from "./validate.js";
 
-// `invariantly check` links tests to rules by the `[INV-NN]` marker in their names.
+// `invariantly check` links tests to rules by the `[INV-NN]` marker in vitest test
+// names and by `@pytest.mark.invariant("INV-NN")` in pytest files.
 // It only reads files: it never writes, never imports or runs the code it scans,
 // and makes no network call (INV-05, INV-06).
 
@@ -52,13 +53,21 @@ export interface FoundTest {
 
 const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage"]);
+/** Path segments that exclude Python files only (JS discovery is unchanged). */
+const PY_SKIP_DIRS = new Set(["venv", "site-packages"]);
 const MARKER = /\[(INV-[0-9]{2,})\]/g;
+
+export interface CheckOptions {
+  /** Receives diagnostics that do not change the result: lexical faults, configuration problems, `skipif` coverage. */
+  warn?: (message: string) => void;
+}
 
 /**
  * Validates the registry, then links every test file under the registry's directory to its rules.
- * Throws only when the registry or a directory cannot be read (the CLI turns that into exit 2).
+ * Throws only when the registry, a directory or a test file cannot be read (the CLI turns that into exit 2).
  */
-export async function checkFile(file: string, schema: object): Promise<CheckResult> {
+export async function checkFile(file: string, schema: object, options: CheckOptions = {}): Promise<CheckResult> {
+  const warn = options.warn ?? (() => {});
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
   const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [] };
@@ -67,13 +76,24 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
   const rules = (parse(text) as { rules: { id: string }[] }).rules;
   const ids = new Set(rules.map((r) => r.id));
   const root = dirname(file);
-  const testFiles = await findTestFiles(root);
+  const found = await findTestFiles(root);
+
+  let pytest: PytestConfig | undefined;
+  try {
+    pytest = await readPytestConfig(root, found.rootFiles);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    warn(`${error.message}; Python tests supply no coverage`);
+  }
+  if (pytest && pytest.ignored.length > 0) {
+    warn(`${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`);
+  }
+  const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
   const links: TestLink[] = [];
   const unknownMarkers: TestLink[] = [];
-  for (const path of testFiles) {
-    const source = await readFile(path, "utf8");
-    const rel = relative(root, path).split(sep).join("/");
+  for (const rel of found.js) {
+    const source = await readFile(join(root, rel), "utf8");
     for (const t of findTests(source)) {
       if (t.kind === "test") {
         for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
@@ -83,6 +103,26 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
       }
     }
   }
+  for (const rel of pyFiles) {
+    const scan = scanPytest(await readFile(join(root, rel), "utf8"));
+    for (const site of scan.sites) {
+      for (const id of site.ids) {
+        if (!ids.has(id)) unknownMarkers.push({ id, file: rel, line: site.line, test: site.name, active: site.active });
+      }
+    }
+    if (scan.fault) {
+      const { line, column, message } = scan.fault;
+      warn(`${rel}:${line}:${column}: ${message}; this file supplies no coverage`);
+      continue;
+    }
+    for (const t of scan.tests) {
+      if (t.kind !== "test" || t.markers.length === 0) continue;
+      if (pytest!.deselect !== undefined && t.marks.includes(pytest!.deselect)) continue;
+      if (t.conditional) warn(`${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`);
+      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
+    }
+  }
+  unknownMarkers.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
 
   const untested: UntestedRule[] = [];
   rules.forEach((rule, index) => {
@@ -95,30 +135,76 @@ export async function checkFile(file: string, schema: object): Promise<CheckResu
   return {
     ...registry,
     ok: untested.length === 0 && unknownMarkers.length === 0,
-    testFileCount: testFiles.length,
+    testFileCount: found.js.length + pyFiles.length,
     untested,
     unknownMarkers,
     links: links.filter((l) => ids.has(l.id)),
   };
 }
 
+interface FoundFiles {
+  /** vitest/jest test files, relative to the root with `/` separators. */
+  js: string[];
+  /** Python files that may hold tests (no `venv`/`site-packages` segment, not `conftest.py`). */
+  py: string[];
+  /** Every directory and file the walk saw, relative, for resolving `testpaths`. */
+  seen: Set<string>;
+  /** Names of the files directly in the root. */
+  rootFiles: Set<string>;
+}
+
 /** Lists test files below `root`, skipping dependencies, build output, dot-directories and symlinks. */
-async function findTestFiles(root: string): Promise<string[]> {
-  const found: string[] = [];
-  const walk = async (dir: string): Promise<void> => {
+async function findTestFiles(root: string): Promise<FoundFiles> {
+  const found: FoundFiles = { js: [], py: [], seen: new Set(), rootFiles: new Set() };
+  const walk = async (dir: string, segments: string[]): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      const path = join(dir, entry.name);
+      const rel = [...segments, entry.name].join("/");
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) await walk(path);
-      } else if (entry.isFile() && TEST_FILE.test(entry.name)) {
-        found.push(path);
+        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) {
+          found.seen.add(rel);
+          await walk(join(dir, entry.name), [...segments, entry.name]);
+        }
+      } else if (entry.isFile()) {
+        found.seen.add(rel);
+        if (segments.length === 0) found.rootFiles.add(entry.name);
+        if (TEST_FILE.test(entry.name)) found.js.push(rel);
+        else if (entry.name.endsWith(".py") && entry.name !== "conftest.py" && !segments.some((s) => PY_SKIP_DIRS.has(s))) {
+          found.py.push(rel);
+        }
       }
     }
   };
-  await walk(root);
+  await walk(root, []);
   return found;
+}
+
+/** Applies `testpaths`, `norecursedirs` and `python_files` to the Python candidates. */
+function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
+  const split = (path: string): string[] => path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
+  const roots = config.testpaths
+    .map(split)
+    .filter((p) => p.length > 0 && !p.includes("..") && !/^[A-Za-z]:$/.test(p[0]!))
+    .filter((p) => [...found.seen].some((s) => matchesPrefix(p, split(s)) && split(s).length === p.length));
+  // pytest falls back to the root directory when no testpath exists.
+  const starts = roots.length > 0 ? roots : [[]];
+  return found.py.filter((rel) => {
+    const parts = split(rel);
+    const name = parts[parts.length - 1]!;
+    if (!config.pythonFiles.some((g) => globMatch(g, name))) return false;
+    return starts.some((start) => {
+      if (!matchesPrefix(start, parts)) return false;
+      // Directories below the testpath are pruned by norecursedirs; the testpath itself is not.
+      const dirs = parts.slice(start.length, -1);
+      return !dirs.some((d) => config.norecursedirs.some((g) => globMatch(g, d)));
+    });
+  });
+}
+
+/** True when each glob segment of `prefix` matches the corresponding segment of `parts`. */
+function matchesPrefix(prefix: string[], parts: string[]): boolean {
+  return prefix.length <= parts.length && prefix.every((g, k) => globMatch(g, parts[k]!));
 }
 
 // ---------------------------------------------------------------------------
@@ -321,4 +407,833 @@ function tokenize(src: string): Token[] {
     }
   }
   return tokens;
+}
+
+// ---------------------------------------------------------------------------
+// A small scanner for pytest test files. Like the vitest scanner it reads the
+// source as text — it never imports, compiles or runs it — and finds
+// decorators, `def`/`async def`/`class` scopes and `pytestmark` assignments.
+
+/** A collected pytest test (`kind: "test"`) or test class (`kind: "suite"`). */
+export interface PytestTest extends FoundTest {
+  /** An otherwise active test carrying `skipif`: its coverage depends on a runtime condition. */
+  conditional: boolean;
+  /** Names of literal `pytest.mark.NAME` marks on the test, its classes and its module. */
+  marks: string[];
+}
+
+/** The first lexical fault in a Python file (one-based line and column). */
+export interface LexicalFault {
+  line: number;
+  column: number;
+  message: string;
+}
+
+/** Where an invariant marker is written: a decorated `def`/`class`, or a `pytestmark` line. */
+interface MarkerSite {
+  ids: string[];
+  line: number;
+  name: string;
+  active: boolean;
+}
+
+interface PytestScan {
+  tests: PytestTest[];
+  sites: MarkerSite[];
+  fault?: LexicalFault;
+}
+
+type PyToken = { type: "name" | "str" | "num" | "op"; value: string; line: number; column: number; prefix: string };
+type PyLine = { indent: number; tokens: PyToken[] };
+
+/** Last dotted names that make a test, class or module inactive, whatever the prefix. */
+const INACTIVATING = new Set(["skip", "xfail", "skipIf", "skipUnless", "expectedFailure"]);
+const PY_CLOSE: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const PY_NAME_START = /[\p{L}_]/u;
+const PY_NAME = /[\p{L}\p{N}_]/u;
+const STRING_PREFIX = /^(?:[rRbBuUfFtT]|[rR][bBfFtT]|[bBfFtT][rR])$/;
+const PY_OPS = ["**=", "//=", ">>=", "<<=", "...", "->", ":=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@=", "**", "//", "<<", ">>"];
+
+/** Finds every collected pytest test and test class in a Python file. Never evaluates the source. */
+export function findPytestTests(source: string): PytestTest[] {
+  return scanPytest(source).tests;
+}
+
+class Fault {
+  constructor(readonly fault: LexicalFault) {}
+}
+
+/**
+ * Splits Python source into logical lines of tokens (names, strings, numbers, operators).
+ * Comments are dropped; bracket depth and `\` continuations join physical lines.
+ * Stops at the first unterminated string or unbalanced bracket; the logical line in
+ * progress at that point is dropped.
+ */
+function tokenizePython(src: string): { lines: PyLine[]; fault?: LexicalFault } {
+  const lines: PyLine[] = [];
+  let current: PyToken[] = [];
+  let indent = 0;
+  const brackets: PyToken[] = [];
+  const n = src.length;
+  let i = 0;
+  let line = 1;
+  let lineStart = 0;
+
+  const newline = (at: number): void => {
+    line++;
+    lineStart = at + 1;
+  };
+  const push = (tok: PyToken, start: number): void => {
+    if (current.length === 0 && carryIndent !== undefined) {
+      indent = carryIndent;
+      carryIndent = undefined;
+    } else if (current.length === 0) {
+      indent = 0;
+      for (let k = lineStart; k < start; k++) indent = src[k] === "\t" ? indent + 8 - (indent % 8) : indent + 1;
+    }
+    current.push(tok);
+  };
+  let carryIndent: number | undefined;
+  const flush = (): void => {
+    if (current.length > 0) lines.push({ indent, tokens: current });
+    current = [];
+    carryIndent = undefined;
+  };
+
+  // Reads a string literal starting at the quote at `i`; returns its value (escapes approximated).
+  const scanString = (prefix: string, startLine: number, startColumn: number): string => {
+    const q = src[i]!;
+    const triple = src.startsWith(q + q + q, i);
+    const raw = /r/i.test(prefix);
+    const formatted = /[ft]/i.test(prefix);
+    const unterminated = (): Fault => new Fault({ line: startLine, column: startColumn, message: "unterminated string" });
+    i += triple ? 3 : 1;
+    let value = "";
+    for (;;) {
+      if (i >= n) throw unterminated();
+      const c = src[i]!;
+      if (c === "\\") {
+        const next = src[i + 1] ?? "";
+        if (next === "\r" && src[i + 2] === "\n") {
+          newline(i + 2);
+          i += 3;
+          continue;
+        }
+        if ((raw && next !== q && next !== "\\" && next !== "\n") || (formatted && next === "{")) {
+          // A raw backslash escapes only a quote, a backslash or a newline; `{` still opens a field.
+          value += c;
+          i++;
+          continue;
+        }
+        if (next === "\n") newline(i + 1);
+        value += raw ? c + next : next;
+        i += 2;
+      } else if (triple ? src.startsWith(q + q + q, i) : c === q) {
+        i += triple ? 3 : 1;
+        return value;
+      } else if (c === "\n") {
+        if (!triple) throw unterminated();
+        newline(i);
+        value += c;
+        i++;
+      } else if (formatted && c === "{") {
+        if (src[i + 1] === "{") {
+          value += "{";
+          i += 2;
+        } else {
+          i++;
+          if (!scanField()) throw unterminated();
+          value += "{…}";
+        }
+      } else {
+        value += c;
+        i++;
+      }
+    }
+  };
+
+  // Skips an f-string replacement field after its `{`; false when the source ends first.
+  const scanField = (): boolean => {
+    let depth = 0;
+    while (i < n) {
+      const c = src[i]!;
+      if (c === "\n") {
+        newline(i);
+        i++;
+      } else if (c === "'" || c === '"') {
+        scanString("", line, i - lineStart + 1);
+      } else if (PY_NAME_START.test(c)) {
+        const start = i;
+        while (i < n && PY_NAME.test(src[i]!)) i++;
+        const word = src.slice(start, i);
+        if ((src[i] === "'" || src[i] === '"') && STRING_PREFIX.test(word)) scanString(word, line, start - lineStart + 1);
+      } else if (c === "(" || c === "[" || c === "{") {
+        depth++;
+        i++;
+      } else if (c === ")" || c === "]" || (c === "}" && depth > 0)) {
+        depth--;
+        i++;
+      } else if (c === "}") {
+        i++;
+        return true;
+      } else if (c === ":" && depth === 0) {
+        // Format spec: literal text up to the closing brace, with nested fields.
+        i++;
+        while (i < n && src[i] !== "}") {
+          if (src[i] === "{") {
+            i++;
+            if (!scanField()) return false;
+          } else {
+            if (src[i] === "\n") newline(i);
+            i++;
+          }
+        }
+        if (i >= n) return false;
+        i++;
+        return true;
+      } else {
+        i++;
+      }
+    }
+    return false;
+  };
+
+  try {
+    while (i < n) {
+      const c = src[i]!;
+      const column = i - lineStart + 1;
+      if (c === "\n") {
+        newline(i);
+        i++;
+        if (brackets.length === 0) flush();
+      } else if (c === " " || c === "\t" || c === "\r" || c === "\f" || c === "\v" || c === "﻿") {
+        i++;
+      } else if (c === "#") {
+        while (i < n && src[i] !== "\n") i++;
+      } else if (c === "\\" && (src[i + 1] === "\n" || (src[i + 1] === "\r" && src[i + 2] === "\n"))) {
+        i += src[i + 1] === "\n" ? 1 : 2;
+        newline(i);
+        i++;
+      } else if (c === "'" || c === '"') {
+        const start = i;
+        const startLine = line;
+        const value = scanString("", line, column);
+        push({ type: "str", value, line: startLine, column, prefix: "" }, start);
+      } else if (PY_NAME_START.test(c)) {
+        const start = i;
+        while (i < n && PY_NAME.test(src[i]!)) i++;
+        const word = src.slice(start, i);
+        if ((src[i] === "'" || src[i] === '"') && STRING_PREFIX.test(word)) {
+          const startLine = line;
+          const value = scanString(word, line, column);
+          push({ type: "str", value, line: startLine, column, prefix: word.toLowerCase() }, start);
+        } else {
+          push({ type: "name", value: word, line, column, prefix: "" }, start);
+        }
+      } else if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(src[i + 1] ?? ""))) {
+        const start = i;
+        while (i < n && /[\w.]/.test(src[i]!)) i++;
+        push({ type: "num", value: src.slice(start, i), line, column, prefix: "" }, start);
+      } else {
+        const op = PY_OPS.find((o) => src.startsWith(o, i)) ?? c;
+        if (op === ";" && brackets.length === 0) {
+          // `a; b` is two statements at the same indentation.
+          const statementIndent = indent;
+          flush();
+          carryIndent = statementIndent;
+          i++;
+          continue;
+        }
+        const tok: PyToken = { type: "op", value: op, line, column, prefix: "" };
+        if (PY_CLOSE[op]) {
+          brackets.push(tok);
+        } else if (op === ")" || op === "]" || op === "}") {
+          const open = brackets.pop();
+          if (!open || PY_CLOSE[open.value] !== op) throw new Fault({ line, column, message: `unmatched '${op}'` });
+        }
+        push(tok, i);
+        i += op.length;
+      }
+    }
+    const open = brackets[0];
+    if (open) return { lines, fault: { line: open.line, column: open.column, message: `'${open.value}' was never closed` } };
+    flush();
+    return { lines };
+  } catch (error) {
+    if (error instanceof Fault) return { lines, fault: error.fault };
+    throw error;
+  }
+}
+
+/** A decorator or `pytestmark` entry: `a.b.c` or `a.b.c(…)`. */
+interface Mark {
+  /** Last dotted name, e.g. `skip` for `pytest.mark.skip`. */
+  last: string;
+  /** `NAME` when spelled literally `pytest.mark.NAME`. */
+  literal?: string;
+  /** Rule ids of a literal `pytest.mark.invariant(…)`. */
+  ids: string[];
+  line: number;
+}
+
+interface PyScope {
+  kind: "module" | "class" | "def";
+  name: string;
+  line: number;
+  indent: number;
+  parent?: PyScope;
+  children: PyScope[];
+  decorators: Mark[];
+  pytestmark: Mark[];
+  /** `__test__ = False` / `True` in the body, if set. */
+  testFlag?: boolean;
+  /** Defines `__init__` or `__new__`. */
+  hasInit: boolean;
+  testCaseBase: boolean;
+  /** Base classes written as plain names, resolved against classes defined earlier in the file. */
+  bases: string[];
+}
+
+/** Index of the bracket closing the one at `open`, or -1. */
+function closing(tokens: PyToken[], open: number, end = tokens.length): number {
+  let depth = 0;
+  for (let k = open; k < end; k++) {
+    const t = tokens[k]!;
+    if (t.type !== "op") continue;
+    if (PY_CLOSE[t.value]) depth++;
+    else if ((t.value === ")" || t.value === "]" || t.value === "}") && --depth === 0) return k;
+  }
+  return -1;
+}
+
+/** Splits `tokens[start, end)` at top-level commas. */
+function splitArgs(tokens: PyToken[], start: number, end: number): [number, number][] {
+  const parts: [number, number][] = [];
+  let depth = 0;
+  let from = start;
+  for (let k = start; k < end; k++) {
+    const v = tokens[k]!;
+    if (v.type === "op" && PY_CLOSE[v.value]) depth++;
+    else if (v.type === "op" && (v.value === ")" || v.value === "]" || v.value === "}")) depth--;
+    else if (v.type === "op" && v.value === "," && depth === 0) {
+      if (k > from) parts.push([from, k]);
+      from = k + 1;
+    }
+  }
+  if (end > from) parts.push([from, end]);
+  return parts;
+}
+
+/** Reads a dotted name at `start`; returns its parts and the index after it. */
+function dottedName(tokens: PyToken[], start: number, end: number): { parts: string[]; next: number } {
+  const parts: string[] = [];
+  let k = start;
+  if (tokens[k]?.type !== "name" || k >= end) return { parts, next: k };
+  parts.push(tokens[k]!.value);
+  k++;
+  while (k + 1 < end && tokens[k]!.value === "." && tokens[k + 1]!.type === "name") {
+    parts.push(tokens[k + 1]!.value);
+    k += 2;
+  }
+  return { parts, next: k };
+}
+
+function readMark(tokens: PyToken[], start: number, end: number, line: number): Mark | undefined {
+  const { parts, next } = dottedName(tokens, start, end);
+  if (parts.length === 0) return undefined;
+  const literal = parts.length === 3 && parts[0] === "pytest" && parts[1] === "mark" ? parts[2] : undefined;
+  const ids: string[] = [];
+  if (literal === "invariant" && tokens[next]?.value === "(") {
+    const close = closing(tokens, next, end);
+    if (close > 0) {
+      for (const [a, b] of splitArgs(tokens, next + 1, close)) {
+        const arg = tokens.slice(a, b);
+        // Positional string literals, implicitly concatenated; f-strings and bytes are not ids.
+        if (arg.every((t) => t.type === "str" && !/[bft]/.test(t.prefix))) ids.push(arg.map((t) => t.value).join(""));
+      }
+    }
+  }
+  return { last: parts[parts.length - 1]!, literal, ids, line };
+}
+
+/**
+ * Marks named anywhere in a statement on `pytestmark`: `= mark`, `= [mark, …]`, `+= […]`,
+ * `.append(mark)`, `= […] + […]`. Reading every mark in the statement errs toward inactive.
+ */
+function readPytestmark(tokens: PyToken[]): Mark[] | undefined {
+  const head = tokens[0];
+  if (head?.type !== "name" || head.value !== "pytestmark") return undefined;
+  const marks: Mark[] = [];
+  for (let k = 1; k < tokens.length; k++) {
+    if (tokens[k]!.type !== "name" || tokens[k - 1]!.value === ".") continue;
+    const mark = readMark(tokens, k, tokens.length, head.line);
+    if (mark) marks.push(mark);
+  }
+  return marks;
+}
+
+/** True for a module-level `pytest.skip(…, allow_module_level=True)` (any prefix) or `raise …SkipTest`. */
+function skipsModule(tokens: PyToken[]): boolean {
+  for (let k = 0; k < tokens.length; k++) {
+    const t = tokens[k]!;
+    if (t.type !== "name" || tokens[k - 1]?.value === ".") continue;
+    if (t.value === "raise") {
+      const { parts } = dottedName(tokens, k + 1, tokens.length);
+      if (parts[parts.length - 1] === "SkipTest") return true;
+      continue;
+    }
+    const { parts, next } = dottedName(tokens, k, tokens.length);
+    if (parts[parts.length - 1] === "skip" && tokens[next]?.value === "(") {
+      const close = closing(tokens, next);
+      for (let a = next + 1; a < (close < 0 ? tokens.length : close) - 2; a++) {
+        if (tokens[a]!.value === "allow_module_level" && tokens[a + 1]!.value === "=" && tokens[a + 2]!.value === "True") return true;
+      }
+    }
+  }
+  return false;
+}
+
+function scanPytest(source: string): PytestScan {
+  const { lines, fault } = tokenizePython(source);
+  const scope = (kind: PyScope["kind"], name: string, line: number, indent: number, parent?: PyScope): PyScope => ({
+    kind, name, line, indent, parent, children: [], decorators: [], pytestmark: [], hasInit: false, testCaseBase: false, bases: [],
+  });
+  const module = scope("module", "", 0, -1);
+  const stack: PyScope[] = [module];
+  let pending: Mark[] = [];
+  let moduleSkipped = false;
+
+  for (const { indent, tokens } of lines) {
+    while (stack.length > 1 && indent <= stack[stack.length - 1]!.indent) stack.pop();
+    const owner = stack[stack.length - 1]!;
+    const head = tokens[0]!;
+
+    if (head.value === "@") {
+      const wrapped = tokens[1]?.value === "(" && closing(tokens, 1) === tokens.length - 1;
+      const mark = readMark(tokens, wrapped ? 2 : 1, wrapped ? tokens.length - 1 : tokens.length, head.line);
+      if (mark) pending.push(mark);
+      continue;
+    }
+    const at = head.value === "async" && tokens[1]?.value === "def" ? 1 : 0;
+    const keyword = tokens[at]!.value;
+    if ((keyword === "def" || keyword === "class") && tokens[at + 1]?.type === "name") {
+      const name = tokens[at + 1]!.value;
+      const s = scope(keyword, name, head.line, indent, owner);
+      s.decorators = pending;
+      if (keyword === "class" && tokens[at + 2]?.value === "(") {
+        const close = closing(tokens, at + 2);
+        for (const [a, b] of splitArgs(tokens, at + 3, close < 0 ? tokens.length : close)) {
+          const { parts, next } = dottedName(tokens, a, b);
+          if (next !== b) continue;
+          if (parts[parts.length - 1]!.endsWith("TestCase")) s.testCaseBase = true;
+          if (parts.length === 1) s.bases.push(parts[0]!);
+        }
+      }
+      if (keyword === "def" && (name === "__init__" || name === "__new__") && owner.kind === "class") owner.hasInit = true;
+      owner.children.push(s);
+      stack.push(s);
+      pending = [];
+      continue;
+    }
+    pending = [];
+    if (owner.kind !== "def") {
+      const marks = readPytestmark(tokens);
+      if (marks) owner.pytestmark.push(...marks);
+      const last = tokens[tokens.length - 1]!.value;
+      if (head.value === "__test__" && (tokens[1]?.value === "=" || tokens[1]?.value === ":") && tokens[tokens.length - 2]?.value === "=" && (last === "False" || last === "True")) {
+        owner.testFlag = last === "True";
+      }
+    }
+    if (owner === module && skipsModule(tokens)) moduleSkipped = true;
+  }
+
+  const tests: PytestTest[] = [];
+  const sites: MarkerSite[] = [];
+  const isInactive = (marks: Mark[]): boolean => moduleSkipped || marks.some((m) => INACTIVATING.has(m.last));
+  const ids = (marks: Mark[]): string[] => [...new Set(marks.flatMap((m) => m.ids))];
+
+  // A class with the classes it inherits from in this file (same-named classes defined earlier), nearest first.
+  const lineage = (s: PyScope, seen = new Set<PyScope>()): PyScope[] => {
+    if (seen.has(s)) return [];
+    seen.add(s);
+    return [
+      s,
+      ...s.bases.flatMap((base) => {
+        for (let p = s.parent; p; p = p.parent) {
+          const found = p.children.filter((c) => c.kind === "class" && c.name === base && c.line < s.line).pop();
+          if (found) return lineage(found, seen);
+        }
+        return [];
+      }),
+    ];
+  };
+
+  const visit = (s: PyScope, inherited: Mark[], path: string[], collected: boolean): void => {
+    // Marks, __test__, __init__ and TestCase bases follow inheritance, as they do at runtime.
+    const line = s.kind === "class" ? lineage(s) : [s];
+    const own = line.flatMap((c) => [...c.decorators, ...c.pytestmark]);
+    const marks = [...inherited, ...own];
+    const name = s.kind === "module" ? "" : [...path, s.name].join("::");
+    const active = !isInactive(marks);
+    if (s.kind !== "module" && ids(s.decorators).length > 0) {
+      sites.push({ ids: ids(s.decorators), line: s.line, name, active });
+    }
+    for (const m of s.pytestmark) {
+      if (m.ids.length > 0) sites.push({ ids: m.ids, line: m.line, name: [...path, ...(name ? [s.name] : []), "pytestmark"].join("::"), active });
+    }
+
+    let eligible = false;
+    if (s.kind === "class") {
+      const testFlag = line.find((c) => c.testFlag !== undefined)?.testFlag;
+      const isTestCase = line.some((c) => c.testCaseBase);
+      eligible = collected && testFlag !== false && ((s.name.startsWith("Test") && !line.some((c) => c.hasInit)) || isTestCase);
+    } else if (s.kind === "def") {
+      eligible = collected && s.name.startsWith("test");
+    }
+    if (eligible) {
+      tests.push({
+        kind: s.kind === "class" ? "suite" : "test",
+        name,
+        line: s.line,
+        active,
+        ownMarkers: ids(own),
+        markers: ids(marks),
+        conditional: active && marks.some((m) => m.last === "skipif"),
+        marks: [...new Set(marks.flatMap((m) => (m.literal ? [m.literal] : [])))],
+      });
+    }
+    const childCollected = s.kind === "module" ? s.testFlag !== false : s.kind === "class" && eligible;
+    // A later definition with the same name replaces an earlier one, as it does at runtime.
+    const lastIndex = new Map(s.children.map((c, k) => [c.name, k]));
+    s.children.forEach((child, k) =>
+      visit(child, marks, s.kind === "module" ? [] : [...path, s.name], childCollected && lastIndex.get(child.name) === k),
+    );
+  };
+  visit(module, [], [], true);
+  return { tests, sites, fault };
+}
+
+// ---------------------------------------------------------------------------
+// Static pytest configuration: the subset of collection settings `check`
+// honours. Files are read as text; pytest is never started.
+
+interface PytestConfig {
+  /** File the settings came from, or undefined for pytest's defaults. */
+  file?: string;
+  testpaths: string[];
+  pythonFiles: string[];
+  norecursedirs: string[];
+  /** Mark name deselected by `addopts = -m "not NAME"`. */
+  deselect?: string;
+  /** Settings present that `check` does not evaluate (they may deselect tests). */
+  ignored: string[];
+}
+
+const PYTEST_DEFAULTS: PytestConfig = {
+  testpaths: [],
+  pythonFiles: ["test_*.py", "*_test.py"],
+  norecursedirs: ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}"],
+  ignored: [],
+};
+
+class ConfigError extends Error {}
+
+type Settings = Map<string, string | string[]>;
+
+/** Reads the first applicable pytest configuration in `root`; throws ConfigError when it cannot be used. */
+async function readPytestConfig(root: string, present: Set<string>): Promise<PytestConfig> {
+  const candidates: [string, (text: string) => Settings | undefined][] = [
+    // pytest's own precedence; pytest.toml, .pytest.toml, pytest.ini and .pytest.ini apply even when empty.
+    ["pytest.toml", (t) => parseToml(t).get("pytest") ?? new Map()],
+    [".pytest.toml", (t) => parseToml(t).get("pytest") ?? new Map()],
+    ["pytest.ini", (t) => parseIni(t).get("pytest") ?? new Map()],
+    [".pytest.ini", (t) => parseIni(t).get("pytest") ?? new Map()],
+    ["pyproject.toml", (t) => {
+      const tables = parseToml(t);
+      return tables.get("tool.pytest") ?? tables.get("tool.pytest.ini_options");
+    }],
+    ["tox.ini", (t) => parseIni(t).get("pytest")],
+    ["setup.cfg", (t) => parseIni(t).get("tool:pytest")],
+  ];
+  for (const [file, read] of candidates) {
+    if (!present.has(file)) continue;
+    const text = await readFile(join(root, file), "utf8");
+    let settings: Settings | undefined;
+    try {
+      settings = read(text);
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      throw error;
+    }
+    if (!settings) continue;
+    try {
+      return { file, ...settingsToConfig(settings) };
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      throw error;
+    }
+  }
+  return PYTEST_DEFAULTS;
+}
+
+function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
+  const list = (key: string): string[] | undefined => {
+    const value = settings.get(key);
+    return value === undefined ? undefined : typeof value === "string" ? shellSplit(value) : value;
+  };
+  const config: Omit<PytestConfig, "file"> = {
+    testpaths: list("testpaths") ?? [],
+    pythonFiles: list("python_files") ?? PYTEST_DEFAULTS.pythonFiles,
+    norecursedirs: list("norecursedirs") ?? PYTEST_DEFAULTS.norecursedirs,
+    ignored: ["python_functions", "python_classes"].filter((key) => settings.has(key)),
+  };
+  const args = list("addopts") ?? [];
+  let expression: string | undefined;
+  for (let k = 0; k < args.length; k++) {
+    const arg = args[k]!;
+    if (arg === "-m") {
+      if (k + 1 >= args.length) throw new ConfigError("addopts: -m needs an expression");
+      expression = args[++k]!;
+    } else if (arg.startsWith("-m")) {
+      expression = arg.slice(2);
+    } else if (/^(-k|--ignore|--ignore-glob|--deselect)(=|$)/.test(arg) || (arg.startsWith("-k") && arg.length > 2)) {
+      config.ignored.push(`addopts ${arg.replace(/=.*/, "")}`);
+    }
+  }
+  if (expression !== undefined) {
+    const match = /^\s*not\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(expression);
+    if (!match) throw new ConfigError(`addopts: unsupported -m expression "${expression}" (only "not NAME" is supported)`);
+    config.deselect = match[1];
+  }
+  return config;
+}
+
+/** Splits a command line like Python's shlex.split: whitespace, quotes and backslashes. */
+function shellSplit(text: string): string[] {
+  const words: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (/\s/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else if (c === "'" || c === '"') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== c) end += c === '"' && text[end] === "\\" ? 2 : 1;
+      if (end >= text.length) end = -1;
+      if (end < 0) throw new ConfigError(`unterminated quote in "${text.trim()}"`);
+      word = (word ?? "") + text.slice(i + 1, end).replace(c === '"' ? /\\(["\\$`])/g : /$^/, "$1");
+      i = end;
+    } else if (c === "\\" && i + 1 < text.length) {
+      word = (word ?? "") + text[++i];
+    } else {
+      word = (word ?? "") + c;
+    }
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** Parses an ini file the way pytest's iniconfig does: sections, `key = value`, indented continuations. */
+function parseIni(text: string): Map<string, Settings> {
+  const sections = new Map<string, Settings>();
+  let section: Settings | undefined;
+  let key: string | undefined;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.replace(/^\uFEFF/, "");
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith(";")) return;
+    if (/^\s/.test(line)) {
+      if (!section || key === undefined) throw new ConfigError(`line ${index + 1}: unexpected continuation line`);
+      section.set(key, `${section.get(key) as string}\n${stripIniComment(trimmed)}`);
+      return;
+    }
+    const header = /^\[([^\]]+)\]\s*(?:[#;].*)?$/.exec(trimmed);
+    if (header) {
+      section = sections.get(header[1]!.trim()) ?? new Map();
+      sections.set(header[1]!.trim(), section);
+      key = undefined;
+      return;
+    }
+    const sep = /[=:]/.exec(line);
+    if (!section || !sep) throw new ConfigError(`line ${index + 1}: expected "[section]" or "key = value"`);
+    key = line.slice(0, sep.index).trim();
+    section.set(key, stripIniComment(line.slice(sep.index + 1).trim()));
+  });
+  return sections;
+}
+
+function stripIniComment(value: string): string {
+  const at = value.search(/\s[#;]/);
+  return (at < 0 ? value : value.slice(0, at)).trim();
+}
+
+/**
+ * Parses the TOML needed to read pytest settings: tables, keys, strings, arrays.
+ * Other values (numbers, booleans, dates, inline tables) are skipped. Throws ConfigError on malformed input.
+ */
+function parseToml(text: string): Map<string, Settings> {
+  const tables = new Map<string, Settings>();
+  let table = new Map<string, string | string[]>();
+  let tableName = "";
+  tables.set("", table);
+  const n = text.length;
+  let i = 0;
+  let line = 1;
+  const error = (message: string): ConfigError => new ConfigError(`line ${line}: ${message}`);
+
+  const skipSpace = (newlines: boolean): void => {
+    while (i < n) {
+      const c = text[i]!;
+      if (c === " " || c === "\t" || c === "\r" || c === "\uFEFF") i++;
+      else if (c === "#") while (i < n && text[i] !== "\n") i++;
+      else if (c === "\n" && newlines) {
+        line++;
+        i++;
+      } else break;
+    }
+  };
+  const readString = (): string => {
+    const q = text[i]!;
+    const triple = text.startsWith(q + q + q, i);
+    i += triple ? 3 : 1;
+    if (triple && text[i] === "\n") {
+      line++;
+      i++;
+    }
+    let value = "";
+    for (;;) {
+      if (i >= n) throw error("unterminated string");
+      const c = text[i]!;
+      if (triple ? text.startsWith(q + q + q, i) : c === q) {
+        // Up to two quotes may end a multi-line string's content right before its closing delimiter.
+        let extra = 0;
+        while (triple && extra < 2 && text[i + 3 + extra] === q) extra++;
+        i += (triple ? 3 : 1) + extra;
+        return value + q.repeat(extra);
+      }
+      if (c === "\n") {
+        if (!triple) throw error("unterminated string");
+        line++;
+      }
+      if (c === "\\" && q === '"') {
+        const next = text[i + 1] ?? "";
+        value += next === "n" ? "\n" : next === "t" ? "\t" : next;
+        i += 2;
+        continue;
+      }
+      value += c;
+      i++;
+    }
+  };
+  // Returns a string, an array of strings, or undefined for any other value.
+  const readValue = (): string | string[] | undefined => {
+    const c = text[i];
+    if (c === '"' || c === "'") return readString();
+    if (c === "[") {
+      i++;
+      const items: (string | string[] | undefined)[] = [];
+      for (;;) {
+        skipSpace(true);
+        if (i >= n) throw error("unterminated array");
+        if (text[i] === "]") {
+          i++;
+          break;
+        }
+        items.push(readValue());
+        skipSpace(true);
+        if (text[i] === ",") i++;
+        else if (text[i] !== "]") throw error("expected ',' or ']' in array");
+      }
+      return items.every((v) => typeof v === "string") ? (items as string[]) : undefined;
+    }
+    if (c === "{") {
+      let depth = 0;
+      while (i < n) {
+        const d = text[i]!;
+        if (d === '"' || d === "'") {
+          readString();
+          continue;
+        }
+        if (d === "\n") line++;
+        if (d === "{") depth++;
+        if (d === "}" && --depth === 0) {
+          i++;
+          return undefined;
+        }
+        i++;
+      }
+      throw error("unterminated inline table");
+    }
+    const start = i;
+    while (i < n && !/[,\]}\n#]/.test(text[i]!)) i++;
+    if (text.slice(start, i).trim() === "") throw error("missing value");
+    return undefined;
+  };
+  const readKey = (stop: RegExp): string => {
+    const parts: string[] = [];
+    for (;;) {
+      skipSpace(false);
+      if (text[i] === '"' || text[i] === "'") parts.push(readString());
+      else {
+        const start = i;
+        while (i < n && /[A-Za-z0-9_-]/.test(text[i]!)) i++;
+        if (i === start) throw error("expected a key");
+        parts.push(text.slice(start, i));
+      }
+      skipSpace(false);
+      if (text[i] === ".") i++;
+      else if (i < n && stop.test(text[i]!)) return parts.join(".");
+      else throw error("malformed key");
+    }
+  };
+
+  for (;;) {
+    skipSpace(true);
+    if (i >= n) break;
+    if (text[i] === "[") {
+      const array = text[i + 1] === "[";
+      i += array ? 2 : 1;
+      const name = readKey(/\]/);
+      i += array ? 2 : 1;
+      table = array ? new Map() : (tables.get(name) ?? new Map());
+      tableName = array ? `[[${name}]]` : name;
+      if (!array) tables.set(name, table);
+    } else {
+      const key = readKey(/=/);
+      i++;
+      skipSpace(false);
+      const value = readValue();
+      if (value !== undefined && !key.includes(".")) table.set(key, value);
+      else if (value !== undefined) {
+        // A dotted key such as `pytest.ini_options.addopts` under `[tool]` sets a key in a sub-table.
+        const parts = key.split(".");
+        const target = [tableName, ...parts.slice(0, -1)].filter((p) => p !== "").join(".");
+        const sub = tables.get(target) ?? new Map<string, string | string[]>();
+        tables.set(target, sub);
+        sub.set(parts[parts.length - 1]!, value);
+      }
+    }
+    skipSpace(false);
+    if (i < n && text[i] !== "\n") throw error("expected end of line");
+  }
+  return tables;
+}
+
+/** Matches a name against a glob with `*`, `?` and `[...]` / `[!...]`, like Python's fnmatch. */
+function globMatch(pattern: string, name: string): boolean {
+  let source = "";
+  for (let k = 0; k < pattern.length; k++) {
+    const c = pattern[k]!;
+    if (c === "*") source += ".*";
+    else if (c === "?") source += ".";
+    else if (c === "[" && pattern.indexOf("]", k + 2) > 0) {
+      const end = pattern.indexOf("]", k + 2);
+      let body = pattern.slice(k + 1, end);
+      if (body.startsWith("!")) body = `^${body.slice(1)}`;
+      source += `[${body.replace(/\\/g, "\\\\")}]`;
+      k = end;
+    } else source += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`, "s").test(name);
 }

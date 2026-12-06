@@ -62,7 +62,7 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 
 ### 4. CLI commands and flags
 
-`invariantly validate [file] [--json]`, `invariantly check [file] [--json]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`. `check` scans `*.test.*` / `*.spec.*` files under the registry's directory; narrowing that set (fewer extensions, more skipped directories) is breaking, widening it is compatible.
+`invariantly validate [file] [--json]`, `invariantly check [file] [--json]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`. `check` scans `*.test.*` / `*.spec.*` files and Python test files (`test_*.py`, `*_test.py`, plus any `python_files` configured for pytest) under the registry's directory; Python files under a `venv` or `site-packages` path segment are excluded, and that exclusion applies to Python files only; narrowing that set (fewer extensions, more skipped directories) is breaking, widening it is compatible.
 
 - **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
 - **Compatible:** new commands or flags that leave existing invocations unchanged.

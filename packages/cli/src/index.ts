@@ -13,7 +13,8 @@ Usage:
   invariantly validate [file] [--json]   Check a registry (default: invariants.yaml)
   invariantly check [file] [--json]      Validate the registry, then check that every rule has an
                                          active [INV-NN] test and every marker names a rule
-                                         (scans *.test.* and *.spec.* files under the registry's directory)
+                                         (scans *.test.* / *.spec.* files and pytest's test_*.py /
+                                         *_test.py files under the registry's directory)
   invariantly --version
   invariantly --help
 
@@ -57,7 +58,9 @@ async function main(argv: string[]): Promise<number> {
 
   let result: Result | CheckResult;
   try {
-    result = command === "check" ? await checkFile(file, schema) : await validateFile(file, schema);
+    result = command === "check"
+        ? await checkFile(file, schema, { warn: (message) => console.error(`⚠ ${message}`) })
+        : await validateFile(file, schema);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     const target = err.path ?? file;
