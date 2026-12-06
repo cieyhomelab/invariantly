@@ -61,13 +61,12 @@ rules:
     status: approved
     check: integration
     components: [packages/cli/src/check.ts, packages/cli/src/index.ts]
-  # INV-09 guards `check --base` (issue #15, E02-S03); proposed in the implementing PR
-  # for the owner to approve there.
+  # INV-09 guards `check --base` (issue #15, E02-S03).
   - id: INV-09
     statement: "`invariantly check --base` reports a contract change for every changed contract path, every added, removed or re-worded rule, and every guarding test removed or newly skipped since the merge base, and never changes the exit code because of it."
     source: "Issue #15 (E02-S03); .ai/specs/2026-12-06-check-base-contract-change.md; OD-01, OD-05"
     rationale: A change to a promise that the report misses never reaches a human, and an exit code driven by the report would turn an advisory signal into a gate nobody approved.
-    status: proposed
+    status: approved
     check: integration
     components: [packages/cli/src/base.ts, packages/cli/src/git.ts, packages/cli/src/index.ts]
 
