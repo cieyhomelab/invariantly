@@ -25,6 +25,12 @@ Issue: #14
 - A malformed supported pytest config or an unsupported `-m` expression withholds all Python coverage (Python files are not scanned); vitest scanning continues.
 - `conftest.py` is never a test file, even when `python_files` would match it.
 
+## Deviations from the spec (safer direction)
+
+- Same-file base classes are followed (spec: inheritance not resolved), so inherited skips and `__test__ = False` are not credited.
+- `pytest.toml`, `.pytest.toml` and `.pytest.ini` are read too, in pytest's precedence, so their deselection is honoured.
+- Settings outside scope (`python_functions`, `python_classes`, `-k`, `--ignore`, `--deselect`) produce a warning instead of being silently ignored.
+
 ## Risks
 
 - An upgrade can turn a green `check` red for repositories with pre-existing pytest markers naming unknown ids — release note in the PR body.
@@ -50,3 +56,7 @@ PR: #24
 - [x] 2.4 Docs — db17560, 9114b50
 - [x] 2.5 Dogfood and gate — 9114b50
 - [x] 2.6 Archive the Delta into capability specs — ee9278a
+
+### Phase 3: Review
+
+- [x] 3.1 Independent review and fixes — cf948f0
