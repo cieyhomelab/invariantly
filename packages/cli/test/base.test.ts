@@ -82,6 +82,14 @@ describe("matchContractPath", () => {
     expect(matchContractPath("invariants.yaml", "docs/invariants.yaml")).toBe(false);
     expect(matchContractPath("a.b", "aXb")).toBe(false);
   });
+
+  it("stays fast on hostile patterns", () => {
+    const start = performance.now();
+    expect(matchContractPath(`${"**/".repeat(11)}nomatch`, Array.from({ length: 22 }, (_, k) => `s${k}`).join("/"))).toBe(false);
+    expect(matchContractPath(`${"a*".repeat(20)}b`, "a".repeat(200))).toBe(false);
+    expect(matchContractPath("a*b?c*", "axxbycz")).toBe(true);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
 });
 
 describe("check --base: contract-change reasons", () => {
@@ -154,11 +162,17 @@ describe("check --base: contract-change reasons", () => {
     expect(await reasons({ "test/a.test.ts": `it("[INV-01] a", () => {});\n`, "test/moved.test.ts": `it("[INV-02] b", () => {});\n` })).toEqual([]);
   });
 
-  it("lets a file with a lexical fault at HEAD contribute nothing", async () => {
+  it("[INV-09] invents no marker reason from a lexical fault at HEAD", async () => {
     const base: Files = { ...baseFiles, "tests/test_b.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    pass\n` };
     const r = await reasons({ "tests/test_b.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    x = "unterminated\n` }, base);
-    // The fault makes the HEAD side count zero, which reads as a removal of that file's markers.
-    expect(r.every((x) => x.path === "tests/test_b.py")).toBe(true);
+    // The faulted file is left out of both sides; coverage reports the fault as a warning.
+    expect(r).toEqual([]);
+  });
+
+  it("[INV-09] reports a guarding test that is moved and skipped in one change", async () => {
+    const base: Files = { ...baseFiles, "test/other.test.ts": `it("[INV-01] elsewhere", () => {});\n` };
+    const r = await reasons({ "test/a.test.ts": `it("[INV-02] b", () => {});\n`, "test/b.test.ts": `it.skip("[INV-01] a", () => {});\n` }, base);
+    expect(r).toEqual([{ kind: "skip-added", path: "test/b.test.ts", ruleId: "INV-01" }]);
   });
 
   it("[INV-09] with an invalid HEAD registry, reports contract paths only", async () => {
@@ -181,6 +195,11 @@ describe("check --base: contract-change reasons", () => {
     );
     const r = await compareWithBase(join(root, "app", "invariants.yaml"), schema, "main");
     expect(r.contractChange.reasons).toEqual([{ kind: "contract-path", path: "app/src/core/x.ts" }]);
+  });
+
+  it("rejects a ref expression such as HEAD~1 without a fetch hint", async () => {
+    const root = fixture(baseFiles, {});
+    await expect(compareWithBase(join(root, "invariants.yaml"), schema, "HEAD~1")).rejects.toThrow(/^invalid base ref: HEAD~1 \(use a branch/);
   });
 
   it("throws BaseRefError naming an unknown ref, with a fetch hint", async () => {

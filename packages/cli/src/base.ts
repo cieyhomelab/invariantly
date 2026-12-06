@@ -65,7 +65,15 @@ export async function compareWithBase(file: string, schema: object, ref: string)
   try {
     base = await mergeBase(repo, await resolveRef(repo, ref), head);
   } catch (error) {
-    if (error instanceof GitError) throw new BaseRefError(missingRefMessage(ref, error.message));
+    if (!(error instanceof GitError)) throw error;
+    if (/^invalid ref name/.test(error.message)) {
+      throw new BaseRefError(`invalid base ref: ${ref} (use a branch, tag or remote ref name, or a full 40-character commit id)`);
+    }
+    // Only a ref or history that is not there locally gets the fetch hint; a corrupt or
+    // unsupported repository keeps its own message.
+    if (/^(ref not found|merge base not found|object not found)/.test(error.message)) {
+      throw new BaseRefError(missingRefMessage(ref, error.message));
+    }
     throw error;
   }
   const baseTree = (await readCommit(repo, base)).tree;
@@ -189,6 +197,9 @@ async function markerReasons(
   const py = candidates.filter((c) => pyRels.has(c.rel));
   if (js.length === 0 && py.length === 0) return [];
 
+  // A file with a lexical fault on either side is left out of both sides: no reason is
+  // invented from the fault (the fault itself is reported as a coverage warning).
+  const faulted = new Set<string>();
   const count = async (tree: string): Promise<Map<string, Counts>> => {
     const perFile = new Map<string, Counts>();
     for (const { path } of [...js, ...py]) {
@@ -207,7 +218,10 @@ async function markerReasons(
         for (const t of findTests(text)) if (t.kind === "test") for (const id of t.markers) add(id, t.active);
       } else {
         const scan = scanPytest(text);
-        if (scan.fault) continue; // an unscannable file contributes nothing
+        if (scan.fault) {
+          faulted.add(path);
+          continue;
+        }
         for (const t of scan.tests) {
           if (t.kind !== "test" || t.markers.length === 0) continue;
           if (config?.deselect !== undefined && t.marks.includes(config.deselect)) continue;
@@ -219,6 +233,10 @@ async function markerReasons(
   };
   const before = await count(baseTree);
   const after = await count(headTree);
+  for (const path of faulted) {
+    before.delete(path);
+    after.delete(path);
+  }
 
   const reasons: ContractReason[] = [];
   const get = (m: Map<string, Counts>, path: string, id: string) => m.get(path)?.get(id) ?? { markers: 0, active: 0 };
@@ -235,11 +253,14 @@ async function markerReasons(
         if (get(after, path, id).markers < get(before, path, id).markers) reasons.push({ kind: "marker-removed", path, ruleId: id });
       }
     }
+    // Active tests fell by more than markers did: some guarding test was newly skipped.
+    // It is reported on every file whose own count of inactive markers rose, which also
+    // covers a test that was moved (or renamed) and skipped in the same change.
     if (da > Math.max(dm, 0)) {
       for (const path of before.keys()) {
         const b = get(before, path, id);
         const a = get(after, path, id);
-        if (b.active - a.active > Math.max(b.markers - a.markers, 0)) reasons.push({ kind: "skip-added", path, ruleId: id });
+        if (a.markers - a.active > b.markers - b.active) reasons.push({ kind: "skip-added", path, ruleId: id });
       }
     }
   }
@@ -264,20 +285,46 @@ function pseudoFound(py: string[]): FoundFiles {
 export function matchContractPath(pattern: string, path: string): boolean {
   const pat = pattern.replace(/^\.\//, "").split("/").filter((s) => s !== "");
   const parts = path.split("/");
-  const segment = (glob: string, name: string): boolean => {
-    let source = "";
-    for (const c of glob) source += c === "*" ? "[^/]*" : c === "?" ? "[^/]" : c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    return new RegExp(`^${source}$`, "s").test(name);
-  };
+  // Memoized over (pattern segment, path segment): at most pat.length × parts.length states.
+  const memo = new Map<number, boolean>();
   const match = (p: number, s: number): boolean => {
     if (p === pat.length) return s === parts.length;
+    const key = p * (parts.length + 1) + s;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    let result: boolean;
     if (pat[p] === "**") {
-      for (let k = s; k <= parts.length; k++) if (match(p + 1, k)) return true;
-      return false;
+      result = false;
+      for (let k = s; k <= parts.length && !result; k++) result = match(p + 1, k);
+    } else {
+      result = s < parts.length && wildcard(pat[p]!, parts[s]!) && match(p + 1, s + 1);
     }
-    return s < parts.length && segment(pat[p]!, parts[s]!) && match(p + 1, s + 1);
+    memo.set(key, result);
+    return result;
   };
   return match(0, 0);
+}
+
+/** `*` and `?` within one segment, matched greedily with one backtrack point (linear time). */
+function wildcard(glob: string, name: string): boolean {
+  let g = 0;
+  let n = 0;
+  let star = -1;
+  let mark = 0;
+  while (n < name.length) {
+    if (g < glob.length && (glob[g] === "?" || glob[g] === name[n])) {
+      g++;
+      n++;
+    } else if (g < glob.length && glob[g] === "*") {
+      star = g++;
+      mark = n;
+    } else if (star >= 0) {
+      g = star + 1;
+      n = ++mark;
+    } else return false;
+  }
+  while (g < glob.length && glob[g] === "*") g++;
+  return g === glob.length;
 }
 
 function dedupe(reasons: ContractReason[]): ContractReason[] {
