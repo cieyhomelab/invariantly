@@ -68,3 +68,11 @@ What these do not change: the Problems and Target group in the brief still rest 
 The owner confirmed the parts first stated as proposals: the D17 pilot start (the day step 1 runs in Pilot A's CI), the D18 40–69% path (one more propose-prompt iteration and one re-test), and the D18 month rule (counted from the pilot start; no `contract-change` event in that month means "not yet observed", not failure). D17 and D18 are active in full.
 
 For #13 (E02-S01) the owner asked that any `invariants.yaml` change ship as a separate pull request labelled `contract-change`, which the owner reviews.
+
+# 2026-12-06 — A01 after desk research (#8)
+
+- Owner instruction, 2026-12-06: close E01-T02 (#8) as "desk research completed"; do **not** mark A01 as validated.
+- A01 status: **unconfirmed (secondary sources only)**. Five secondary sources (owner last-case note, public podcast note, The 5 channel note, Agentic Review note, private training-materials note) gave no strong first-hand case. Strong signal: human review capacity is rationed and teams route attention by risk.
+- Proposed **A01′** (status: **to test**): teams have rules they believe are enforced — by CI, tests or review — that are not deterministically enforced, or are silently unenforced.
+- Q02 stays open; it needs first-hand interviews, tracked in #32 (E01-T02b). Its closing comment decides: continue / reframe again / narrow 0.1.
+- The product brief's Riskiest assumptions table carries both rows.
