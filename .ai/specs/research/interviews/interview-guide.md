@@ -1,6 +1,6 @@
-# Interview guide: agents breaking intended rules (E01-T02)
+# Interview guide: agents breaking intended rules (E01-T02, E01-T02b)
 
-Goal: find out whether developers who build with AI coding agents have had an agent break, or nearly break, a rule their application is meant to keep, how they noticed, what it cost, and what they do about it today (A01, Q02).
+Goal: find out whether developers who build with AI coding agents have had an agent break, or nearly break, a rule their application is meant to keep, how they noticed, what it cost, and what they do about it today (A01, A01′, Q02).
 
 This is about **their last real case**, not about invariantly. Do not describe or show the tool until the questions below are done.
 
@@ -24,9 +24,12 @@ This is about **their last real case**, not about invariantly. Do not describe o
 6. What do you do now to prevent it? (instructions to the agent, tests, review, nothing) How well does it work?
 7. Where are those rules written down today, if anywhere? Who decides when one may change?
 8. When an agent's PR touches something important, how do you notice? How much of the diff do you actually read?
-9. Is there anything else you'd want to tell me about it?
+9. Which rules does your team assume CI enforces?
+10. How would you know if that check stopped running?
+11. Last time a rule turned out not to be enforced — what happened?
+12. Is there anything else you'd want to tell me about it?
 
-Only after question 9, optionally: describe invariantly in two sentences and ask "What would make you not use something like this?"
+Only after question 12, optionally: describe invariantly in two sentences and ask "What would make you not use something like this?"
 
 ## Avoid
 
@@ -42,4 +45,4 @@ Save in `.ai/specs/research/interviews/` using `.ai/specs/research/templates/int
 - current workaround and how well it works;
 - where their rules live and who may change them;
 - quotes (short, with consent);
-- what this supports or contradicts: A01, target group, A04 (gate fatigue).
+- what this supports or contradicts: A01, A01′ (rules believed enforced but not enforced, #32), target group, A04 (gate fatigue).
