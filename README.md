@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/invariantly-logo-dark.svg">
-    <img src="docs/assets/invariantly-logo-light.svg" alt="invariantly" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invariantly-dev/invariantly/main/docs/assets/invariantly-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/invariantly-dev/invariantly/main/docs/assets/invariantly-logo-light.svg" alt="invariantly" width="360">
   </picture>
 </p>
 
@@ -9,9 +9,7 @@
   <strong>Your app makes promises. invariantly keeps them.</strong>
 </p>
 
-# invariantly
-
-**Keep your app's promises.** invariantly turns the promises an application makes ("an order is never shipped before it is paid", "a refund never exceeds what was paid", "the audit log cannot be changed") into a registry of invariants, ties each one to the tests that check it, and makes sure that a change to a promise always reaches a human.
+invariantly turns the promises an application makes ("an order is never shipped before it is paid", "a refund never exceeds what was paid", "the audit log cannot be changed") into a registry of invariants, ties each one to the tests that check it, and makes sure that a change to a promise always reaches a human.
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
