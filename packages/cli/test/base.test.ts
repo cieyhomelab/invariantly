@@ -1,0 +1,249 @@
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { BaseRefError, compareWithBase, matchContractPath, type ContractReason } from "../src/base.js";
+
+// Fixture repositories are built with the real git binary; `check --base` itself never runs git.
+const schema = JSON.parse(readFileSync(new URL("../../../schema/invariants.v0.schema.json", import.meta.url), "utf8")) as object;
+const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+
+const env = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.invalid",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.invalid",
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+};
+
+const git = (cwd: string, ...args: string[]) => {
+  const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+
+type Files = Record<string, string | null>;
+
+const write = (root: string, files: Files) => {
+  for (const [path, text] of Object.entries(files)) {
+    const full = join(root, path);
+    if (text === null) rmSync(full, { force: true });
+    else {
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, text);
+    }
+  }
+};
+
+/** A repo whose `main` holds `base`, with branch `feature` adding `change` on top. */
+const fixture = (base: Files, change: Files): string => {
+  const root = mkdtempSync(join(tmpdir(), "invariantly-base-"));
+  git(root, "init", "-q", "-b", "main");
+  write(root, base);
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "checkout", "-q", "-b", "feature");
+  write(root, change);
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "--allow-empty", "-m", "change");
+  return root;
+};
+
+const registry = (rules: { id: string; statement?: string; status?: string }[], paths = ["src/core/**", "invariants.yaml"]) =>
+  `version: 0\nrules:\n${rules
+    .map((r) => `  - id: ${r.id}\n    statement: ${r.statement ?? `Rule ${r.id} holds.`}\n    source: s\n    rationale: r\n${r.status ? `    status: ${r.status}\n` : ""}`)
+    .join("")}contract_paths:\n${paths.map((p) => `  - ${JSON.stringify(p)}\n`).join("")}`;
+
+const two = registry([{ id: "INV-01" }, { id: "INV-02" }]);
+const tests = `it("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n`;
+const baseFiles: Files = { "invariants.yaml": two, "test/a.test.ts": tests, "src/core/x.ts": "1", "src/app.ts": "1" };
+
+const reasons = async (change: Files, base: Files = baseFiles): Promise<ContractReason[]> => {
+  const root = fixture(base, change);
+  return (await compareWithBase(join(root, "invariants.yaml"), schema, "main")).contractChange.reasons;
+};
+
+describe("matchContractPath", () => {
+  it("matches *, ?, ** and exact paths, segment by segment", () => {
+    expect(matchContractPath("schema/**", "schema/a/b.json")).toBe(true);
+    expect(matchContractPath("schema/**", "schema")).toBe(true);
+    expect(matchContractPath("schema/*", "schema/a/b.json")).toBe(false);
+    expect(matchContractPath("src/*.ts", "src/a.ts")).toBe(true);
+    expect(matchContractPath("src/?.ts", "src/ab.ts")).toBe(false);
+    expect(matchContractPath("**/check.ts", "packages/cli/src/check.ts")).toBe(true);
+    expect(matchContractPath("invariants.yaml", "invariants.yaml")).toBe(true);
+    expect(matchContractPath("invariants.yaml", "docs/invariants.yaml")).toBe(false);
+    expect(matchContractPath("a.b", "aXb")).toBe(false);
+  });
+});
+
+describe("check --base: contract-change reasons", () => {
+  it("[INV-09] reports a changed contract path and nothing for other code", async () => {
+    expect(await reasons({ "src/core/x.ts": "2", "src/app.ts": "2" })).toEqual([{ kind: "contract-path", path: "src/core/x.ts" }]);
+  });
+
+  it("[INV-09] reports no contract change for code outside contract paths", async () => {
+    const root = fixture(baseFiles, { "src/app.ts": "2" });
+    const result = await compareWithBase(join(root, "invariants.yaml"), schema, "main");
+    expect(result.contractChange).toEqual({ changed: false, reasons: [] });
+  });
+
+  it("[INV-09] reports a re-worded or re-statused rule with its id", async () => {
+    const edited = registry([{ id: "INV-01", statement: "Changed." }, { id: "INV-02", status: "retired" }]);
+    expect(await reasons({ "invariants.yaml": edited })).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "registry", path: "invariants.yaml", ruleId: "INV-01" },
+      { kind: "registry", path: "invariants.yaml", ruleId: "INV-02" },
+    ]);
+  });
+
+  it("[INV-09] reports an added and a removed rule", async () => {
+    const r = await reasons({ "invariants.yaml": registry([{ id: "INV-02" }, { id: "INV-03" }]), "test/a.test.ts": `it("[INV-02] b", () => {});\nit("[INV-03] c", () => {});\n` });
+    expect(r.filter((x) => x.kind === "registry")).toEqual([
+      { kind: "registry", path: "invariants.yaml", ruleId: "INV-01" },
+      { kind: "registry", path: "invariants.yaml", ruleId: "INV-03" },
+    ]);
+    // The removed rule's test went with it.
+    expect(r).toContainEqual({ kind: "marker-removed", path: "test/a.test.ts", ruleId: "INV-01" });
+  });
+
+  it("[INV-09] ignores edits to source and rationale, but reports a changed contract_paths list", async () => {
+    const r = await reasons({ "invariants.yaml": two.replace("rationale: r", "rationale: better"), "src/core/x.ts": null }, baseFiles);
+    expect(r.filter((x) => x.kind === "registry")).toEqual([]);
+    const narrowed = await reasons({ "invariants.yaml": registry([{ id: "INV-01" }, { id: "INV-02" }], ["invariants.yaml"]), "src/core/x.ts": "2" });
+    // The union of base and HEAD globs still catches the file whose glob was removed.
+    expect(narrowed).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "contract-path", path: "src/core/x.ts" },
+      { kind: "registry", path: "invariants.yaml" },
+    ]);
+  });
+
+  it("[INV-09] reports a newly skipped vitest test and a newly skipped pytest test", async () => {
+    const base: Files = { ...baseFiles, "tests/test_b.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    pass\n` };
+    const r = await reasons(
+      {
+        "test/a.test.ts": `it.skip("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n`,
+        "tests/test_b.py": `import pytest\n\n@pytest.mark.skip\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    pass\n`,
+      },
+      base,
+    );
+    expect(r).toEqual([
+      { kind: "skip-added", path: "test/a.test.ts", ruleId: "INV-01" },
+      { kind: "skip-added", path: "tests/test_b.py", ruleId: "INV-02" },
+    ]);
+  });
+
+  it("[INV-09] reports a deleted or renamed-away guarding test as marker-removed", async () => {
+    expect(await reasons({ "test/a.test.ts": `it("[INV-01] a", () => {});\nit("b without marker", () => {});\n` })).toEqual([
+      { kind: "marker-removed", path: "test/a.test.ts", ruleId: "INV-02" },
+    ]);
+    expect(await reasons({ "test/a.test.ts": null, "test/c.test.ts": `it("[INV-01] a", () => {});\n` })).toEqual([
+      { kind: "marker-removed", path: "test/a.test.ts", ruleId: "INV-02" },
+    ]);
+  });
+
+  it("[INV-09] reports nothing when a guarding test moves between files", async () => {
+    expect(await reasons({ "test/a.test.ts": `it("[INV-01] a", () => {});\n`, "test/moved.test.ts": `it("[INV-02] b", () => {});\n` })).toEqual([]);
+  });
+
+  it("lets a file with a lexical fault at HEAD contribute nothing", async () => {
+    const base: Files = { ...baseFiles, "tests/test_b.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    pass\n` };
+    const r = await reasons({ "tests/test_b.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_b():\n    x = "unterminated\n` }, base);
+    // The fault makes the HEAD side count zero, which reads as a removal of that file's markers.
+    expect(r.every((x) => x.path === "tests/test_b.py")).toBe(true);
+  });
+
+  it("[INV-09] with an invalid HEAD registry, reports contract paths only", async () => {
+    const r = await reasons({ "invariants.yaml": `${two}  - id: INV-01\n    statement: dup\n    source: s\n    rationale: r\n`, "src/core/x.ts": "2", "test/a.test.ts": null });
+    expect(r).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "contract-path", path: "src/core/x.ts" },
+    ]);
+  });
+
+  it("compares an empty range for --base HEAD", async () => {
+    const root = fixture(baseFiles, { "src/core/x.ts": "2" });
+    expect((await compareWithBase(join(root, "invariants.yaml"), schema, "HEAD")).contractChange.changed).toBe(false);
+  });
+
+  it("resolves paths for a registry in a subdirectory against the registry's directory", async () => {
+    const root = fixture(
+      { "app/invariants.yaml": two, "app/src/core/x.ts": "1", "src/core/x.ts": "1" },
+      { "app/src/core/x.ts": "2", "src/core/x.ts": "2" },
+    );
+    const r = await compareWithBase(join(root, "app", "invariants.yaml"), schema, "main");
+    expect(r.contractChange.reasons).toEqual([{ kind: "contract-path", path: "app/src/core/x.ts" }]);
+  });
+
+  it("throws BaseRefError naming an unknown ref, with a fetch hint", async () => {
+    const root = fixture(baseFiles, {});
+    await expect(compareWithBase(join(root, "invariants.yaml"), schema, "origin/release-9")).rejects.toThrow(BaseRefError);
+    await expect(compareWithBase(join(root, "invariants.yaml"), schema, "origin/release-9")).rejects.toThrow(
+      /base ref not found: origin\/release-9.*git fetch origin release-9/,
+    );
+  });
+});
+
+describe("check --base on the CLI", () => {
+  const run = (cwd: string, ...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: "utf8" });
+
+  it("[INV-09] a contract change is advisory: exit 0 when every rule has an active test", () => {
+    const root = fixture(baseFiles, { "src/core/x.ts": "2" });
+    const r = run(root, "check", "invariants.yaml", "--base", "main");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("⚑ contract-change since main: 1 reason(s)");
+    expect(r.stdout).toMatch(/contract-path\s+src\/core\/x\.ts\s+matches src\/core\/\*\*/);
+  });
+
+  it("[INV-09] says so when there is no contract change, and gives changed: false in JSON", () => {
+    const root = fixture(baseFiles, { "src/app.ts": "2" });
+    expect(run(root, "check", "invariants.yaml", "--base", "main").stdout).toContain("✔ no contract change since main");
+    const doc = JSON.parse(run(root, "check", "invariants.yaml", "--base", "main", "--json").stdout);
+    expect(doc).toMatchObject({ schemaVersion: 1, ok: true, contractChange: { changed: false, reasons: [] }, warnings: [] });
+    expect(Object.keys(doc).slice(-2)).toEqual(["contractChange", "warnings"]);
+  });
+
+  it("[INV-08] exits 1 for an invalid registry even with --base, still listing contract paths", () => {
+    const root = fixture(baseFiles, { "invariants.yaml": "version: 0\nrules:\n  - id: INV-01\ncontract_paths: [invariants.yaml]\n" });
+    const r = run(root, "check", "invariants.yaml", "--base", "main", "--json");
+    expect(r.status).toBe(1);
+    expect(JSON.parse(r.stdout).contractChange.reasons).toEqual([{ kind: "contract-path", path: "invariants.yaml" }]);
+  });
+
+  it("[INV-08] exits 2 for an unknown ref, --base with validate, or a ref starting with -", () => {
+    const root = fixture(baseFiles, {});
+    const missing = run(root, "check", "invariants.yaml", "--base", "nope", "--json");
+    expect(missing.status).toBe(2);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("base ref not found: nope");
+    expect(run(root, "validate", "invariants.yaml", "--base", "main").status).toBe(2);
+    expect(run(root, "check", "invariants.yaml", "--base=-x").status).toBe(2);
+  });
+
+  it("[INV-08] exits 2 outside a git repository", () => {
+    const dir = mkdtempSync(join(tmpdir(), "invariantly-nogit-"));
+    write(dir, baseFiles);
+    expect(run(dir, "check", "invariants.yaml", "--base", "main").status).toBe(2);
+  });
+
+  it("[INV-05] check --base changes no file, ref or index entry", () => {
+    const root = fixture(baseFiles, { "src/core/x.ts": "2", "test/a.test.ts": `it.skip("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n` });
+    const hashAll = (dir: string) =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => join(e.parentPath, e.name))
+        .sort()
+        .map((p) => `${p} ${createHash("sha256").update(readFileSync(p)).digest("hex")}`);
+    const before = hashAll(root);
+    run(root, "check", "invariants.yaml", "--base", "main", "--json");
+    expect(hashAll(root)).toEqual(before);
+  });
+});

@@ -678,9 +678,22 @@ describe("check is read-only and offline", () => {
     expect(text).not.toMatch(/\b(import\s*\(|require\s*\(|eval\s*\(|new Function)/);
   });
 
+  it("[INV-05] git.ts and base.ts can only read: they import no write, process or code-loading API", () => {
+    expect(imports(source("git.ts")).sort()).toEqual(["node:fs/promises", "node:path", "node:zlib"]);
+    expect(imports(source("base.ts")).sort()).toEqual(["./check.js", "./git.js", "./validate.js", "node:path", "yaml"]);
+    for (const name of ["git.ts", "base.ts"]) {
+      const text = source(name);
+      expect(text, name).not.toMatch(/\b(import\s*\(|require\s*\(|eval\s*\(|new Function)/);
+      expect(text, name).not.toMatch(/\b(writeFile|appendFile|mkdir|rename|unlink|rm|rmdir|copyFile|symlink|truncate|chmod|utimes)\s*\(/);
+    }
+  });
+
   it("[INV-06] the check command imports no network, process or AI module", () => {
-    const allowed = new Set(["node:fs", "node:fs/promises", "node:path", "node:util", "yaml", "ajv/dist/2020.js", "./check.js", "./validate.js"]);
-    for (const name of ["check.ts", "index.ts", "validate.ts"]) {
+    const allowed = new Set([
+      "node:fs", "node:fs/promises", "node:path", "node:util", "node:zlib", "yaml", "ajv/dist/2020.js",
+      "./base.js", "./check.js", "./git.js", "./validate.js",
+    ]);
+    for (const name of ["base.ts", "check.ts", "git.ts", "index.ts", "validate.ts"]) {
       const text = source(name);
       for (const spec of imports(text)) expect(allowed, `${name} imports ${spec}`).toContain(spec);
       expect(text, name).not.toMatch(/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bimport\s*\(/);
