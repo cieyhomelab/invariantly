@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { checkFile, findTests } from "../src/check.js";
+import { checkFile, findPytestTests, findTests } from "../src/check.js";
 
 const schema = JSON.parse(
   readFileSync(new URL("../schema/invariants.v0.schema.json", import.meta.url), "utf8"),
@@ -63,6 +63,157 @@ describe("findTests", () => {
   it("reports the line of each test", () => {
     const found = findTests(`\n\nit("[INV-01] a", () => {});\n/* x\n y */\ntest("[INV-02] b", () => {});`);
     expect(found.map((t) => t.line)).toEqual([3, 6]);
+  });
+});
+
+const py = (source: string) =>
+  findPytestTests(source)
+    .filter((t) => t.kind === "test")
+    .map((t) => `${t.name}=${t.markers.join(",")}:${t.active ? "active" : "inactive"}`);
+
+describe("findPytestTests", () => {
+  it("ignores markers inside comments, strings and docstrings", () => {
+    const source = [
+      `# @pytest.mark.invariant("INV-01")`,
+      `NOTE = '@pytest.mark.invariant("INV-02")'`,
+      `RAW = rb"@pytest.mark.invariant('INV-03')"`,
+      `DOC = """`,
+      `@pytest.mark.invariant("INV-04")`,
+      `def test_fake(): pass`,
+      `"""`,
+      `F = f"{x!r:>{width}} {d['k']} @pytest.mark.invariant('INV-05')"`,
+      `@pytest.mark.invariant("INV-06")`,
+      `def test_real():`,
+      `    """@pytest.mark.invariant("INV-07")"""`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_real=INV-06:active"]);
+  });
+
+  it("reports the line of the def, not the decorator, across triple-quoted strings", () => {
+    const source = `'''\nline 2\n'''\n\n@pytest.mark.invariant("INV-01")\n@pytest.mark.slow\ndef test_a():\n    x = (1,\n         2)\n\nclass TestB:\n    @pytest.mark.invariant(\n        "INV-02",\n    )\n    async def test_c(self): ...\n`;
+    expect(findPytestTests(source).map((t) => `${t.name}:${t.line}`)).toEqual(["test_a:7", "TestB:11", "TestB::test_c:15"]);
+  });
+
+  it("links functions, class methods and nested classes, with every id and marker", () => {
+    const source = [
+      `@pytest.mark.invariant("INV-01", "INV-02")`,
+      `@pytest.mark.invariant("INV-03")`,
+      `def test_many(): pass`,
+      `@pytest.mark.invariant("INV-04")`,
+      `class TestOuter:`,
+      `    def test_one(self): pass`,
+      `    def helper(self): pass`,
+      `    class TestInner:`,
+      `        @pytest.mark.invariant("INV-05")`,
+      `        def test_two(self): pass`,
+      `    class Inner:`,
+      `        def test_three(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual([
+      "test_many=INV-01,INV-02,INV-03:active",
+      "TestOuter::test_one=INV-04:active",
+      "TestOuter::TestInner::test_two=INV-04,INV-05:active",
+    ]);
+  });
+
+  it("applies pytestmark at module and class level: single, list and tuple", () => {
+    const source = [
+      `pytestmark = pytest.mark.invariant("INV-01")`,
+      `def test_a(): pass`,
+      `class TestB:`,
+      `    pytestmark = [pytest.mark.invariant("INV-02"), pytest.mark.slow]`,
+      `    def test_b(self): pass`,
+      `class TestC:`,
+      `    pytestmark = (pytest.mark.invariant("INV-03"),)`,
+      `    def test_c(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_a=INV-01:active", "TestB::test_b=INV-01,INV-02:active", "TestC::test_c=INV-01,INV-03:active"]);
+  });
+
+  it.each([
+    ["@pytest.mark.skip", `@pytest.mark.skip(reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["@mark.skip alias", `@mark.skip\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["bare @skip", `@skip("later")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["strict xfail", `@pytest.mark.xfail(strict=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["unittest.skipIf", `@unittest.skipIf(True, "x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["unittest.skipUnless", `@unittest.skipUnless(False, "x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["expectedFailure", `@unittest.expectedFailure\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["a skipped class", `@pytest.mark.skip\nclass TestA:\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["class pytestmark", `class TestA:\n    pytestmark = pytest.mark.skip\n    @pytest.mark.invariant("INV-01")\n    def test_a(self): pass`],
+    ["module pytestmark list", `pytestmark = [pytest.mark.skip, pytest.mark.invariant("INV-01")]\ndef test_a(): pass`],
+    ["module-level pytest.skip", `import pytest\npytest.skip("no db", allow_module_level=True)\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+    ["module-level raise SkipTest", `import unittest\nif True:\n    raise unittest.SkipTest("x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`],
+  ])("makes a test inactive: %s", (_label, source) => {
+    expect(py(source)).toEqual([expect.stringMatching(/=INV-01:inactive$/)]);
+  });
+
+  it("keeps skipif tests active but conditional, and parametrize marks out of it", () => {
+    const tests = findPytestTests(
+      [
+        `@pytest.mark.skipif(sys.platform == "win32", reason="posix")`,
+        `@pytest.mark.invariant("INV-01")`,
+        `def test_a(): pass`,
+        `@pytest.mark.parametrize("x", [1, pytest.param(2, marks=pytest.mark.skip)])`,
+        `@pytest.mark.invariant("INV-02")`,
+        `def test_b(x): pass`,
+        `def test_c(): pytest.skip("runtime")`,
+      ].join("\n"),
+    );
+    expect(tests.map((t) => [t.name, t.active, t.conditional, t.marks])).toEqual([
+      ["test_a", true, true, ["skipif", "invariant"]],
+      ["test_b", true, false, ["parametrize", "invariant"]],
+      ["test_c", true, false, []],
+    ]);
+  });
+
+  it("collects nothing pytest does not collect", () => {
+    const source = [
+      `class TestInit:`,
+      `    def __init__(self): pass`,
+      `    @pytest.mark.invariant("INV-01")`,
+      `    def test_a(self): pass`,
+      `class TestOff:`,
+      `    __test__ = False`,
+      `    @pytest.mark.invariant("INV-02")`,
+      `    def test_b(self): pass`,
+      `class Helpers:`,
+      `    @pytest.mark.invariant("INV-03")`,
+      `    def test_c(self): pass`,
+      `@pytest.fixture`,
+      `@pytest.mark.invariant("INV-04")`,
+      `def make_order(): pass`,
+      `def test_outer():`,
+      `    @pytest.mark.invariant("INV-05")`,
+      `    def test_inner(): pass`,
+      `@mark.invariant("INV-06")`,
+      `def test_alias(): pass`,
+      `inv = pytest.mark.invariant("INV-07")`,
+      `@inv`,
+      `def test_alias_two(): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["test_outer=:active", "test_alias=:active", "test_alias_two=:active"]);
+    expect(py(`__test__ = False\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass`)).toEqual([]);
+  });
+
+  it("collects classes with a direct base ending in TestCase, even with __init__", () => {
+    const source = [
+      `class OrderChecks(unittest.TestCase):`,
+      `    @pytest.mark.invariant("INV-01")`,
+      `    def test_a(self): pass`,
+      `class More(TestCase, metaclass=Meta):`,
+      `    def __init__(self, *a): super().__init__(*a)`,
+      `    @pytest.mark.invariant("INV-02")`,
+      `    def test_b(self): pass`,
+      `class Aliased(Base):`,
+      `    @pytest.mark.invariant("INV-03")`,
+      `    def test_c(self): pass`,
+    ].join("\n");
+    expect(py(source)).toEqual(["OrderChecks::test_a=INV-01:active", "More::test_b=INV-02:active"]);
+  });
+
+  it("reads only positional string literals as ids, concatenating adjacent ones", () => {
+    const source = `@pytest.mark.invariant("INV-" "01", RULE, f"INV-{n}", b"INV-03", reason="INV-04")\ndef test_a(): pass`;
+    expect(py(source)).toEqual(["test_a=INV-01:active"]);
   });
 });
 
