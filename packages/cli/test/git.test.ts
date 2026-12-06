@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { deflateSync } from "node:zlib";
 import { isAbsolute, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { diffTrees, GitError, mergeBase, openRepo, readBlob, readCommit, resolveRef, type Repo } from "../src/git.js";
@@ -457,6 +458,28 @@ describe("fails closed", () => {
     git(root, "-c", "pack.indexVersion=1", "repack", "-q", "-adf");
     const repo = await openRepo(root);
     await fails(resolveRef(repo, "HEAD"), /pack index v1/);
+  });
+
+  it("rejects a REF_DELTA cycle instead of recursing without bound", async () => {
+    const { root } = basic();
+    // Two REF_DELTA entries whose bases name each other: A -> B -> A.
+    const a = Buffer.alloc(20, 0xaa);
+    const b = Buffer.alloc(20, 0xbb);
+    const entry = (base: Buffer) => Buffer.concat([Buffer.from([0x74]), base, deflateSync(Buffer.from([4, 4, 0, 0]))]);
+    const header = Buffer.from("PACK\0\0\0\x02\0\0\0\x02", "latin1");
+    const ea = entry(b);
+    const pack = Buffer.concat([header, ea, entry(a), Buffer.alloc(20)]);
+    const fanout = Buffer.alloc(256 * 4);
+    for (let i = 0; i < 256; i++) fanout.writeUInt32BE((i >= 0xaa ? 1 : 0) + (i >= 0xbb ? 1 : 0), i * 4);
+    const offsets = Buffer.alloc(8);
+    offsets.writeUInt32BE(12, 0);
+    offsets.writeUInt32BE(12 + ea.length, 4);
+    const idx = Buffer.concat([Buffer.from([0xff, 0x74, 0x4f, 0x63, 0, 0, 0, 2]), fanout, a, b, Buffer.alloc(8), offsets, Buffer.alloc(40)]);
+    const packDir = join(root, ".git", "objects", "pack");
+    mkdirSync(packDir, { recursive: true });
+    writeFileSync(join(packDir, "pack-cycle.pack"), pack);
+    writeFileSync(join(packDir, "pack-cycle.idx"), idx);
+    await fails(readCommit(await openRepo(root), "aa".repeat(20)), /delta cycle/);
   });
 
   it("rejects a multi-pack-index without .idx files", async () => {

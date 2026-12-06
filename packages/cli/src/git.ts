@@ -116,7 +116,7 @@ const parseEntry = (line: string, section: string, out: Map<string, string>) => 
   out.set(`${section}.${m[1]!.toLowerCase()}`, value);
 };
 
-const KNOWN_EXTENSIONS = new Set(["noop", "noop-v1", "preciousobjects", "partialclone", "worktreeconfig", "objectformat", "refstorage"]);
+const KNOWN_EXTENSIONS = new Set(["noop", "noop-v1", "preciousobjects", "partialclone", "worktreeconfig", "objectformat", "refstorage", "relativeworktrees"]);
 
 const checkConfig = async (commonDir: string) => {
   const text = await readOptional(join(commonDir, "config"));
@@ -400,12 +400,18 @@ const entryEnd = (index: PackIndex, offset: number): number => {
   return s[lo]!;
 };
 
+/** Largest object the reader materializes (1 GiB); a larger one fails closed. */
+const MAX_OBJECT_SIZE = 2 ** 30;
+/** Longest delta chain followed across OFS_DELTA and REF_DELTA links; a cycle hits it and fails closed. */
+const MAX_DELTA_DEPTH = 10000;
+
 const TYPES: Record<number, ObjectType> = { 1: "commit", 2: "tree", 3: "blob", 4: "tag" };
 
 const inflate = (data: Buffer, expected: number, what: string): Buffer => {
   let out: Buffer;
   try {
-    out = inflateSync(data);
+    // Never inflate more than the header promises: a crafted object cannot grow without bound.
+    out = inflateSync(data, { maxOutputLength: Math.max(1, Math.min(expected + 1, MAX_OBJECT_SIZE)) });
   } catch (err) {
     throw new GitError(`cannot inflate ${what}: ${(err as Error).message}`);
   }
@@ -429,6 +435,7 @@ const applyDelta = (base: Buffer, delta: Buffer, what: string): Buffer => {
   };
   if (varint() !== base.length) throw new GitError(`corrupt delta in ${what}: base size mismatch`);
   const size = varint();
+  if (size > MAX_OBJECT_SIZE) throw new GitError(`delta in ${what} claims ${size} bytes, more than the ${MAX_OBJECT_SIZE} supported`);
   const out = Buffer.allocUnsafe(size);
   let o = 0;
   while (pos < delta.length) {
@@ -453,11 +460,13 @@ const applyDelta = (base: Buffer, delta: Buffer, what: string): Buffer => {
   return out;
 };
 
-const readPacked = async (repo: Repo, pack: Pack, index: PackIndex, startOffset: number): Promise<GitObject> => {
+const readPacked = async (
+  repo: Repo, pack: Pack, index: PackIndex, startOffset: number, startDepth: number, chain: Set<string>,
+): Promise<GitObject> => {
   const fh = await open(pack.packPath, "r");
   try {
     const at = async (offset: number, depth: number): Promise<GitObject> => {
-      if (depth > 10000) throw new GitError(`delta chain too deep in ${pack.packPath}`);
+      if (depth > MAX_DELTA_DEPTH) throw new GitError(`delta chain too deep (or a delta cycle) in ${pack.packPath}`);
       const end = entryEnd(index, offset);
       const buf = Buffer.allocUnsafe(end - offset);
       const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
@@ -490,12 +499,12 @@ const readPacked = async (repo: Repo, pack: Pack, index: PackIndex, startOffset:
       if (typeNo === 7) {
         const baseId = buf.subarray(pos, pos + 20).toString("hex");
         pos += 20;
-        const base = await readObject(repo, baseId);
+        const base = await readObject(repo, baseId, depth + 1, chain);
         return { type: base.type, data: applyDelta(base.data, inflate(buf.subarray(pos), size, what), what) };
       }
       throw new GitError(`unknown object type ${typeNo} in ${what}`);
     };
-    return await at(startOffset, 0);
+    return await at(startOffset, startDepth);
   } finally {
     await fh.close();
   }
@@ -506,7 +515,7 @@ const readLoose = async (dir: string, id: string): Promise<GitObject | undefined
   if (!file) return undefined;
   let raw: Buffer;
   try {
-    raw = inflateSync(file);
+    raw = inflateSync(file, { maxOutputLength: MAX_OBJECT_SIZE + 64 });
   } catch (err) {
     throw new GitError(`cannot inflate loose object ${id}: ${(err as Error).message}`);
   }
@@ -518,18 +527,21 @@ const readLoose = async (dir: string, id: string): Promise<GitObject | undefined
   return { type: m[1] as ObjectType, data };
 };
 
-const readObject = async (repo: Repo, id: string): Promise<GitObject> => {
+/** `chain` holds the ids being resolved through REF_DELTA links, so a delta cycle fails at once. */
+const readObject = async (repo: Repo, id: string, depth = 0, chain = new Set<string>()): Promise<GitObject> => {
   if (!HEX40.test(id)) throw new GitError(`invalid object id: ${id}`);
   const s = state(repo);
   const hit = s.cache.get(id);
   if (hit) return hit;
+  if (chain.has(id)) throw new GitError(`delta cycle at object ${id}`);
+  chain.add(id);
   let obj: GitObject | undefined;
   const bin = Buffer.from(id, "hex");
   for (const pack of await listPacks(repo)) {
     const index = await loadIndex(pack);
     const offset = findInIndex(index, bin);
     if (offset !== undefined) {
-      obj = await readPacked(repo, pack, index, offset);
+      obj = await readPacked(repo, pack, index, offset, depth, chain);
       break;
     }
   }
