@@ -116,6 +116,19 @@ describe("invariantly CLI", () => {
       });
       expect(run("check", repo(valid, `it("[INV-01] ok", () => {});`), "--json").status).toBe(0);
     });
+
+    it("writes a skipif warning to stderr and exactly one JSON document to stdout with --json", () => {
+      const file = write(valid);
+      writeFileSync(
+        join(file, "..", "test_orders.py"),
+        `import pytest\n\n@pytest.mark.skipif(X, reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a():\n    pass\n`,
+      );
+      const r = run("check", file, "--json");
+      expect(r.status).toBe(0);
+      const doc = JSON.parse(r.stdout);
+      expect(doc).toMatchObject({ ok: true, links: [{ id: "INV-01", file: "test_orders.py", line: 5, active: true }] });
+      expect(r.stderr.trim()).toBe("⚠ test_orders.py:5: test_a: coverage depends on a runtime condition (skipif)");
+    });
   });
 
   it("prints the version and help", () => {
