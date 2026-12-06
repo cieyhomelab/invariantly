@@ -72,3 +72,5 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 ## License
 
 [Apache-2.0](LICENSE)
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md) for how the invariantly name and logo may be used.
