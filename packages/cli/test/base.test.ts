@@ -93,6 +93,36 @@ describe("matchContractPath", () => {
 });
 
 describe("check --base: contract-change reasons", () => {
+  it("[INV-09] reports a skipped pytest guard when a changed ignored directory matches testpaths", async () => {
+    const guard = '@pytest.mark.invariant("INV-01")\ndef test_guard(): pass\n';
+    const result = await reasons(
+      { "build/test_noise.py": null, "test_guard.py": "@pytest.mark.skip\n" + guard },
+      { ...baseFiles, "pytest.ini": "[pytest]\ntestpaths = build\n", "build/test_noise.py": "def test_noise(): pass\n", "test_guard.py": guard },
+    );
+    expect(result).toEqual([{ kind: "skip-added", path: "test_guard.py", ruleId: "INV-01" }]);
+  });
+
+  it("[INV-09] ignores a removed pytest marker outside unchanged testpaths", async () => {
+    const guard = '@pytest.mark.invariant("INV-01")\ndef test_guard(): pass\n';
+    const result = await reasons(
+      { "test_outside.py": null },
+      { ...baseFiles, "pytest.ini": "[pytest]\ntestpaths = tests\n", "tests/README.md": "Test root", "test_outside.py": guard },
+    );
+    expect(result).toEqual([]);
+  });
+
+  it.each([
+    { change: 'it("unmarked", () => {});', kind: "marker-removed" },
+    { change: 'it.skip("[INV-01] guard", () => {});', kind: "skip-added" },
+  ] as const)("[INV-09] reports $kind when an added Python marker is outside testpaths", async ({ change, kind }) => {
+    const guard = '@pytest.mark.invariant("INV-01")\ndef test_guard(): pass\n';
+    const result = await reasons(
+      { "test/js.test.ts": change, "test_outside.py": guard },
+      { ...baseFiles, "pytest.ini": "[pytest]\ntestpaths = tests\n", "tests/README.md": "Test root", "test/js.test.ts": 'it("[INV-01] guard", () => {});' },
+    );
+    expect(result).toEqual([{ kind, path: "test/js.test.ts", ruleId: "INV-01" }]);
+  });
+
   it("[INV-09] reports a changed contract path and nothing for other code", async () => {
     expect(await reasons({ "src/core/x.ts": "2", "src/app.ts": "2" })).toEqual([{ kind: "contract-path", path: "src/core/x.ts" }]);
   });

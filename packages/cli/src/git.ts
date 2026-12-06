@@ -697,6 +697,36 @@ export async function diffTrees(repo: Repo, a: string, b: string): Promise<strin
   return out.sort();
 }
 
+/** Lists directories and regular files below a committed directory, relative to it. */
+export async function listTreePaths(
+  repo: Repo,
+  treeId: string,
+  directory: string,
+  descend: (name: string) => boolean,
+): Promise<Set<string>> {
+  let subtree = treeId;
+  for (const part of directory.split("/").filter(Boolean)) {
+    const entry = (await readTree(repo, subtree)).find((candidate) => candidate.name === part && isTree(candidate.mode));
+    if (!entry) return new Set();
+    subtree = entry.id;
+  }
+
+  const paths = new Set<string>();
+  const walk = async (tree: string, prefix: string): Promise<void> => {
+    for (const entry of await readTree(repo, tree)) {
+      const path = prefix + entry.name;
+      if (isTree(entry.mode) && descend(entry.name)) {
+        paths.add(path);
+        await walk(entry.id, path + "/");
+      } else if (entry.mode === "100644" || entry.mode === "100755") {
+        paths.add(path);
+      }
+    }
+  };
+  await walk(subtree, "");
+  return paths;
+}
+
 /**
  * The content of the blob at `path` ("/"-separated) in a tree, or undefined when the path is
  * absent there or is not a blob (a tree or a gitlink). A symlink's blob is its target text.

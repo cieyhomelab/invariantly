@@ -3,13 +3,14 @@ import { parse } from "yaml";
 import {
   findTests,
   isJsTestPath,
+  isPythonTestCandidate,
+  isTestDiscoveryDirectory,
   readRootPytestConfig,
   scanPytest,
   selectPythonFiles,
-  type FoundFiles,
   type PytestConfig,
 } from "./check.js";
-import { diffTrees, GitError, mergeBase, openRepo, readBlob, readCommit, resolveRef, type Repo } from "./git.js";
+import { diffTrees, GitError, listTreePaths, mergeBase, openRepo, readBlob, readCommit, resolveRef, type Repo } from "./git.js";
 import { validateText } from "./validate.js";
 
 // `invariantly check --base <ref>` compares the merge base of <ref> and HEAD with HEAD
@@ -109,7 +110,7 @@ export async function compareWithBase(file: string, schema: object, ref: string)
   if (headReg.valid) {
     reasons.push(...registryReasons(baseReg, headReg, regRel));
     const ids = new Set([...ruleIds(baseReg), ...ruleIds(headReg)]);
-    reasons.push(...(await markerReasons(repo, registryDir, changed, local, ids, baseTree, headTree)));
+    reasons.push(...(await markerReasons(repo, registryDir, prefix, changed, local, ids, baseTree, headTree)));
   }
 
   const sorted = dedupe(reasons).sort(compareReasons);
@@ -171,6 +172,7 @@ type Counts = Map<string, { markers: number; active: number }>;
 async function markerReasons(
   repo: Repo,
   registryDir: string,
+  prefix: string,
   changed: string[],
   local: (path: string) => string | undefined,
   ids: Set<string>,
@@ -189,11 +191,14 @@ async function markerReasons(
     return rel === undefined ? [] : [{ path, rel }];
   });
   const js = candidates.filter((c) => isJsTestPath(c.rel));
-  const pyRels = new Set(
-    config
-      ? selectPythonFiles(pseudoFound(candidates.map((c) => c.rel).filter((r) => r.endsWith(".py"))), config)
-      : [],
-  );
+  const pythonCandidates = candidates.map(({ rel }) => rel).filter(isPythonTestCandidate);
+  let pyRels = new Set<string>();
+  if (config && pythonCandidates.length > 0) {
+    const seen = config.testpaths.length > 0
+      ? await listTreePaths(repo, headTree, prefix, isTestDiscoveryDirectory)
+      : new Set<string>();
+    pyRels = new Set(selectPythonFiles({ py: pythonCandidates, seen }, config));
+  }
   const py = candidates.filter((c) => pyRels.has(c.rel));
   if (js.length === 0 && py.length === 0) return [];
 
@@ -265,16 +270,6 @@ async function markerReasons(
     }
   }
   return reasons;
-}
-
-/** A FoundFiles view of a list of changed Python paths, for `selectPythonFiles`. */
-function pseudoFound(py: string[]): FoundFiles {
-  const seen = new Set<string>();
-  for (const rel of py) {
-    const parts = rel.split("/");
-    for (let k = 1; k <= parts.length; k++) seen.add(parts.slice(0, k).join("/"));
-  }
-  return { js: [], py, seen, rootFiles: new Set() };
 }
 
 /**

@@ -185,11 +185,24 @@ export interface FoundFiles {
   rootFiles: Set<string>;
 }
 
+/** Whether discovery descends into a directory named `name`. */
+export function isTestDiscoveryDirectory(name: string): boolean {
+  return !name.startsWith(".") && !SKIP_DIRS.has(name);
+}
+
+/** Whether discovery considers this regular file as a Python test candidate. */
+export function isPythonTestCandidate(rel: string): boolean {
+  const segments = rel.split("/");
+  const name = segments.pop()!;
+  return name.endsWith(".py") && name !== "conftest.py" &&
+    segments.every((part) => isTestDiscoveryDirectory(part) && !PY_SKIP_DIRS.has(part));
+}
+
 /** True when `rel` (relative, `/` separators) is a vitest/jest test file that discovery would scan. */
 export function isJsTestPath(rel: string): boolean {
   const parts = rel.split("/");
   const dirs = parts.slice(0, -1);
-  return TEST_FILE.test(parts[parts.length - 1]!) && !dirs.some((d) => d.startsWith(".") || SKIP_DIRS.has(d));
+  return TEST_FILE.test(parts[parts.length - 1]!) && dirs.every(isTestDiscoveryDirectory);
 }
 
 /** Lists test files below `root`, skipping dependencies, build output, dot-directories and symlinks. */
@@ -201,7 +214,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
     for (const entry of entries) {
       const rel = [...segments, entry.name].join("/");
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) {
+        if (isTestDiscoveryDirectory(entry.name)) {
           found.seen.add(rel);
           await walk(join(dir, entry.name), [...segments, entry.name]);
         }
@@ -209,7 +222,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
         found.seen.add(rel);
         if (segments.length === 0) found.rootFiles.add(entry.name);
         if (TEST_FILE.test(entry.name)) found.js.push(rel);
-        else if (entry.name.endsWith(".py") && entry.name !== "conftest.py" && !segments.some((s) => PY_SKIP_DIRS.has(s))) {
+        else if (isPythonTestCandidate(rel)) {
           found.py.push(rel);
         }
       }
@@ -220,7 +233,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
 }
 
 /** Applies `testpaths`, `norecursedirs` and `python_files` to the Python candidates. */
-export function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
+export function selectPythonFiles(found: Pick<FoundFiles, "py" | "seen">, config: PytestConfig): string[] {
   const split = (path: string): string[] => path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
   const roots = config.testpaths
     .map(split)
