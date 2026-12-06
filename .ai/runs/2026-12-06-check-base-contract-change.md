@@ -53,6 +53,8 @@ Phase 1 and Phase 2 touch disjoint files and are implemented in parallel by disp
 
 ## Progress
 
+PR: #37
+
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
 
 ### Phase 1: Versioned JSON and structured warnings
