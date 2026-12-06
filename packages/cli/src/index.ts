@@ -59,7 +59,7 @@ async function main(argv: string[]): Promise<number> {
   let result: Result | CheckResult;
   try {
     result = command === "check"
-        ? await checkFile(file, schema, { warn: (message) => console.error(`⚠ ${message}`) })
+        ? await checkFile(file, schema, values.json ? {} : { warn: (message) => console.error(`⚠ ${message}`) })
         : await validateFile(file, schema);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
@@ -69,7 +69,8 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (values.json) {
-    console.log(JSON.stringify(result, null, 2));
+    // schemaVersion comes first; check's warnings are reported here, not on stderr.
+    console.log(JSON.stringify({ schemaVersion: 1, ...result }, null, 2));
   } else if (!result.ok && result.problems.length > 0) {
     console.error(`✖ ${file}: ${result.problems.length} problem(s)`);
     for (const p of result.problems) console.error(`  ${p.path || "(file)"}  ${p.message}`);
