@@ -11,7 +11,7 @@ A maintainer who wants invariantly to gate pull requests today has to write thei
 ## 📝 Problem Statement
 
 - D13 and the brief's future state ("in every PR, CI runs `check` without AI and marks contract changes") call for a deterministic CI gate. `check --base` (#15) produces the report, but nothing puts it in a pull request.
-- Without an Action every adopter hand-writes the same fragile steps. The common mistake is the shallow default checkout, which makes `--base` exit `2`.
+- Without an Action every adopter hand-writes the same fragile steps. The common mistake is the shallow default checkout, which can make `--base` exit `2`.
 - #17 (this repository's own CI) and the owner's Pilot A (D17 starts the pilot "when step 1 runs in Pilot A's CI") wait on this story.
 - Evidence covers the owner's own pilot only (A01). This spec does not show that anyone else needs the Action.
 
@@ -45,7 +45,7 @@ The action does this:
 
 1. **Node.** If `node` on `PATH` is 22 or newer, the action uses it. Otherwise it runs `actions/setup-node` with Node 22. A Node 24 matrix job is never downgraded.
 2. **CLI.** One script, `action/run.mjs`, reads the CLI version from `packages/cli/package.json` in the Action's own directory. It installs that exact version as a separate phase using `npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/invariantly" @invariantly/cli@<version>`. A failed install exits `2` with "could not install @invariantly/cli@X" and npm's error. It then runs the installed `invariantly check <file> --json [--base <base>]` and captures stdout, stderr and the exit code. The Action tag `vX.Y.Z` uses CLI `X.Y.Z`.
-3. **Base.** On `pull_request`, use `github.event.pull_request.base.sha`. If that event has no base SHA, exit `2` and explain that the event lacks a base commit. On other events, run `check` without `--base` and report that contract change was not evaluated.
+3. **Base.** On `pull_request`, use `github.event.pull_request.base.sha`. If that event has no base SHA, exit `2` and explain that the event lacks a base commit. On other supported events, run `check` without `--base` and report that contract change was not evaluated.
 4. **Report.** `run.mjs` uses no dependencies. Its rendering is a pure exported function, `render()`, so tests can call it directly. It writes Markdown to `$GITHUB_STEP_SUMMARY`, echoes a short human report to the log, and exits with the CLI's code. The one exception: on exit `0` or `1`, empty or unparseable stdout always becomes exit `2`, "unexpected CLI output".
    - **exit 0:** ✅ "every rule has an active test", plus the contract-change section.
    - **exit 1:** ❌ the untested rules by id, with skipped counts, and unknown markers (`file:line [id]`). An invalid registry shows its problems (`path`, `message`).
@@ -63,6 +63,11 @@ The CLI does not change. The hint, the install, the summary and Node provisionin
 - *A `--format github` flag in the CLI that prints the summary itself.* That adds a CLI surface (`BACKWARD_COMPATIBILITY.md` §4) for one host. Rejected for now. The action consumes the stable `--json` contract (`schemaVersion: 1`), so an older or newer CLI keeps working with the same renderer.
 - *Applying the `contract-change` label.* Rejected by the owner decision of 2026-12-06: it needs `pull-requests: write`. A follow-up may add it; CODEOWNERS is the preferred route.
 - *A hosted service or GitHub App.* Non-goal N01.
+
+## Out of scope
+
+- `pull_request_target` is unsupported. Use `pull_request` to check PR coverage and contract changes.
+- A `fail-on-contract-change` input is follow-up work. Contract changes remain advisory.
 
 ## 📝 Delta
 
@@ -94,8 +99,8 @@ The system SHALL show a contract change found by `check --base` in the job summa
 The system SHALL exit `2` when the base ref cannot be resolved or has no merge base, and SHALL suggest `fetch-depth: 0` on `actions/checkout`.
 
 ##### Scenario: Shallow checkout
-- WHEN the workflow checks out with the default `fetch-depth: 1`
-- THEN the job fails with exit `2`, and the log and summary show the CLI's message plus the `fetch-depth: 0` hint
+- WHEN the workflow uses the default shallow `actions/checkout` (`fetch-depth: 1`) and the PR base SHA or merge base is missing from the checkout
+- THEN the Action exits `2`, failing the job, and the log and job summary show the CLI's message and tell the maintainer to set `fetch-depth: 0` on `actions/checkout`.
 
 #### ADDED Requirement: No AI and no credentials
 The system SHALL need only `contents: read`, read no secret or token, install no agent CLI, and make no AI call.
@@ -145,7 +150,7 @@ Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never chang
 
 - **Shallow checkout or base not fetched:** exit `2` with the CLI message plus the `fetch-depth: 0` hint, and no coverage report (the CLI compares first).
 - **Fork PRs:** they run with a read-only token and no secrets. The action needs neither, so it works the same.
-- **`pull_request_target`:** the default checkout is the base branch, not the PR head, so coverage would describe the checked-out base branch. README warns that the Action is meant for `pull_request`. The action does not try to check out PR code itself.
+- **`pull_request_target`:** unsupported. Document this in README because its default checkout is the base branch.
 - **`push` or `workflow_dispatch` events:** coverage only; the summary says "contract change not evaluated".
 - **npm registry unavailable, or the pinned version does not exist:** the install phase fails, and the action exits `2` with npm's error and "could not install @invariantly/cli@X". Infrastructure failures are never reported as coverage failures.
 - **CLI older than the `--base` release:** it rejects the flag with a usage error, and the action exits `2` with the CLI's own message. The release smoke test verifies the CLI shipped with the tag.
@@ -203,12 +208,12 @@ No decision is superseded.
 **Phase 2: Action definition and docs**
 
 4. Add `action.yml`: input `file`; a Node detection step and a conditional `actions/setup-node`; then `node "$GITHUB_ACTION_PATH/action/run.mjs"`. Every input is passed through `env:`. Tests parse `action.yml` with `yaml` and assert: no `secrets.`, `github.token` or `GITHUB_TOKEN`; no `${{ inputs.* }}` or `${{ github.event.* }}` inside a `run:`; no agent CLI (`claude`, `codex`, `gemini`, `@anthropic-ai`, `openai`) anywhere; the only public input is `file`; the workflow passes the event name and PR base SHA through `env:`; and `run.mjs` imports only `node:fs`, `node:path`, `node:process`, `node:os`, `node:child_process`.
-5. README: add a "Run it in GitHub Actions" section with the workflow, `fetch-depth: 0`, `permissions: contents: read`, advisory contract change, SHA pinning, the `pull_request_target` caveat, and the note that the Action needs a CLI release with `--base`. Add §7 to `BACKWARD_COMPATIBILITY.md` and a threat-model line to `SECURITY.md`. Check: `pnpm test`, `pnpm run validate`, `pnpm run check`.
+5. README: add a "Run it in GitHub Actions" section with the workflow, `fetch-depth: 0`, `permissions: contents: read`, advisory contract change, SHA pinning, the explicit exclusion of `pull_request_target`, and the note that the Action needs a CLI release with `--base`. Add §7 to `BACKWARD_COMPATIBILITY.md` and a threat-model line to `SECURITY.md`. Check: `pnpm test`, `pnpm run validate`, `pnpm run check`.
 
 **Phase 3 (owner; listed so it is not lost)**
 
 6. Bump and publish the CLI with `--base`, and tag `vX.Y.Z` (Ask First; never by automation).
-7. Before announcing availability, run the README workflow on GitHub with the released Action tag and its default CLI version. Verify a passing pull request with an advisory contract change and a failing pull request with a named uncovered rule. Record the workflow run links with the release evidence. This smoke test is required for announcing availability and may occur after the implementation PR merges.
+7. Before announcing availability, run the README workflow on GitHub with the released Action tag and its default CLI version. Verify a passing pull request with an advisory contract change and a failing pull request with a named uncovered rule. In a separate run, omit `fetch-depth: 0` on an ordinary PR whose base SHA or merge base is missing from the default shallow checkout. Verify exit `2` and that the job summary says to set `fetch-depth: 0` on `actions/checkout`. Record the workflow run links with the release evidence. This smoke test is required for announcing availability and may occur after the implementation PR merges.
 8. #17: `uses: ./` in `.github/workflows/ci.yml`, which exercises the Action end to end on GitHub.
 
 **Archive**
