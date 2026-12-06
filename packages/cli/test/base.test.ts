@@ -123,6 +123,20 @@ describe("check --base: contract-change reasons", () => {
     expect(result).toEqual([{ kind, path: "test/js.test.ts", ruleId: "INV-01" }]);
   });
 
+  it("[INV-09] reports a removed pytest guard when another configured root survives", async () => {
+    const guard = '@pytest.mark.invariant("INV-01")\ndef test_guard(): pass\n';
+    const result = await reasons(
+      { "tests_a/test_guard.py": null },
+      {
+        ...baseFiles,
+        "pytest.ini": "[pytest]\ntestpaths = tests_a tests_b\n",
+        "tests_a/test_guard.py": guard,
+        "tests_b/README.md": "Surviving test root",
+      },
+    );
+    expect(result).toEqual([{ kind: "marker-removed", path: "tests_a/test_guard.py", ruleId: "INV-01" }]);
+  });
+
   it("[INV-09] reports a changed contract path and nothing for other code", async () => {
     expect(await reasons({ "src/core/x.ts": "2", "src/app.ts": "2" })).toEqual([{ kind: "contract-path", path: "src/core/x.ts" }]);
   });

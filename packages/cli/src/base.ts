@@ -192,22 +192,22 @@ async function markerReasons(
   });
   const js = candidates.filter((c) => isJsTestPath(c.rel));
   const pythonCandidates = candidates.map(({ rel }) => rel).filter(isPythonTestCandidate);
-  let pyRels = new Set<string>();
-  if (config && pythonCandidates.length > 0) {
+  const selectChangedPythonPaths = async (tree: string): Promise<Set<string>> => {
+    if (!config || pythonCandidates.length === 0) return new Set();
     const seen = config.testpaths.length > 0
-      ? await listTreePaths(repo, headTree, prefix, isTestDiscoveryDirectory)
+      ? await listTreePaths(repo, tree, prefix, isTestDiscoveryDirectory)
       : new Set<string>();
-    pyRels = new Set(selectPythonFiles({ py: pythonCandidates, seen }, config));
-  }
-  const py = candidates.filter((c) => pyRels.has(c.rel));
-  if (js.length === 0 && py.length === 0) return [];
+    return new Set(selectPythonFiles({ py: pythonCandidates, seen }, config));
+  };
 
   // A file with a lexical fault on either side is left out of both sides: no reason is
   // invented from the fault (the fault itself is reported as a coverage warning).
   const faulted = new Set<string>();
   const count = async (tree: string): Promise<Map<string, Counts>> => {
     const perFile = new Map<string, Counts>();
-    for (const { path } of [...js, ...py]) {
+    const pythonPaths = await selectChangedPythonPaths(tree);
+    const python = candidates.filter(({ rel }) => pythonPaths.has(rel));
+    for (const { path } of [...js, ...python]) {
       const text = (await readBlob(repo, tree, path))?.toString("utf8");
       const counts: Counts = new Map();
       perFile.set(path, counts);
@@ -243,18 +243,19 @@ async function markerReasons(
     after.delete(path);
   }
 
+  const paths = new Set([...before.keys(), ...after.keys()]);
   const reasons: ContractReason[] = [];
   const get = (m: Map<string, Counts>, path: string, id: string) => m.get(path)?.get(id) ?? { markers: 0, active: 0 };
   for (const id of ids) {
     let dm = 0;
     let da = 0;
-    for (const path of before.keys()) {
+    for (const path of paths) {
       dm += get(before, path, id).markers - get(after, path, id).markers;
       da += get(before, path, id).active - get(after, path, id).active;
     }
     // Summing over every changed file first: a test moved between files gives no reason.
     if (dm > 0) {
-      for (const path of before.keys()) {
+      for (const path of paths) {
         if (get(after, path, id).markers < get(before, path, id).markers) reasons.push({ kind: "marker-removed", path, ruleId: id });
       }
     }
@@ -262,7 +263,7 @@ async function markerReasons(
     // It is reported on every file whose own count of inactive markers rose, which also
     // covers a test that was moved (or renamed) and skipped in the same change.
     if (da > Math.max(dm, 0)) {
-      for (const path of before.keys()) {
+      for (const path of paths) {
         const b = get(before, path, id);
         const a = get(after, path, id);
         if (a.markers - a.active > b.markers - b.active) reasons.push({ kind: "skip-added", path, ruleId: id });
