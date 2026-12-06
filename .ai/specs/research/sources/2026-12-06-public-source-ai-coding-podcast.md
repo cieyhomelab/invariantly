@@ -2,7 +2,7 @@
 
 - Date reviewed: 2026-12-06
 - Tag: `[DOCUMENT]` public podcast; **not an interview conducted for this project**
-- Source: bonus episode of the book "The 5" by Tomasz Karwatka, a conversation with Piotr Karwatka (co-founder of several software companies, now building the open-source ERP Open Mercato largely with AI coding agents). Link: <EPISODE_URL>.
+- Source: bonus episode of the book "The 5" by Tomasz Karwatka, a conversation with Piotr Karwatka (co-founder of several software companies, now building the open-source ERP Open Mercato largely with AI coding agents). Link: https://youtu.be/N1ozBqw6Ryc.
 - Method: one transcript read by the owner with an AI assistant. The interviewer did not ask our questions, so nothing here answers Q02 directly. Timestamps refer to the episode; quotes are paraphrased unless marked.
 
 ## What it says about working with AI agents (relevant to A01)
