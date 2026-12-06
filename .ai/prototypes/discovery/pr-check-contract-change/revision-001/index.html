@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discovery prototype: PR check and contract-change report (E02)</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5; color: #111; background: #f4f4f4; }
+  a { color: #111; }
+  :focus-visible { outline: 3px solid #000; outline-offset: 2px; }
+  .banner { background: #222; color: #fff; padding: .5rem 1rem; font-size: .9rem; }
+  header.top { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; padding: .75rem 1rem; background: #fff; border-bottom: 1px solid #999; }
+  header.top h1 { font-size: 1.1rem; margin: 0; }
+  nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem; }
+  nav a { display: inline-block; padding: .35rem .65rem; border: 1px solid #999; border-radius: 4px; text-decoration: none; background: #fff; }
+  nav a[aria-current="page"] { background: #111; color: #fff; border-color: #111; font-weight: 600; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem; padding: 1rem; max-width: 80rem; margin: 0 auto; }
+  @media (max-width: 52rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  main section { background: #fff; border: 1px solid #999; border-radius: 6px; padding: 1rem 1.25rem; }
+  main section[hidden] { display: none; }
+  h2 { font-size: 1.3rem; margin: 0 0 .5rem; }
+  h3 { font-size: 1.05rem; margin: 1.25rem 0 .4rem; }
+  .muted { color: #444; }
+  .box { border: 1px solid #999; border-radius: 4px; padding: .75rem; margin: .5rem 0; background: #fafafa; }
+  .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+  .pill { display: inline-block; border: 1px solid #111; border-radius: 999px; padding: 0 .55rem; font-size: .85rem; font-weight: 600; background: #fff; }
+  .pill.strong { background: #111; color: #fff; }
+  .pill.dashed { border-style: dashed; font-weight: 400; }
+  button, .btn { font: inherit; padding: .4rem .8rem; border: 1px solid #111; border-radius: 4px; background: #fff; color: #111; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.primary { background: #111; color: #fff; }
+  button[disabled] { opacity: .55; cursor: not-allowed; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; border-bottom: 1px solid #ccc; padding: .35rem .4rem; vertical-align: top; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; }
+  pre.term { background: #1b1b1b; color: #f2f2f2; padding: .75rem; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; min-height: 4rem; }
+  .field { margin: .6rem 0; }
+  .field label { display: block; font-weight: 600; }
+  .field input[type="text"] { font: inherit; padding: .35rem .5rem; border: 1px solid #555; border-radius: 4px; width: 100%; max-width: 22rem; }
+  .field input[aria-invalid="true"] { border: 2px solid #000; }
+  .error { font-weight: 600; margin: .25rem 0 0; }
+  .error::before { content: "Error: "; }
+  .check { display: flex; gap: .4rem; align-items: center; margin: .3rem 0; }
+  aside.teststate { background: #fff; border: 2px dashed #555; border-radius: 6px; padding: .75rem 1rem; align-self: start; }
+  aside.teststate h2 { font-size: 1rem; }
+  fieldset { border: 1px solid #999; border-radius: 4px; margin: .5rem 0; padding: .5rem .75rem; }
+  legend { font-weight: 600; padding: 0 .25rem; }
+  .opt { display: grid; grid-template-columns: auto 1fr; gap: .1rem .45rem; margin: .4rem 0; }
+  .opt small { grid-column: 2; color: #444; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  ul.reasons { margin: .25rem 0; padding-left: 1.2rem; }
+  .outside-note { border-left: 4px solid #555; padding-left: .6rem; }
+</style>
+</head>
+<body>
+<p class="banner">Discovery prototype. Simulated data. Repository, pull request, rules and people are fictitious.</p>
+<header class="top">
+  <h1>invariantly check on a pull request (E02)</h1>
+  <nav aria-label="Prototype screens">
+    <ul>
+      <li><a href="#pr" data-nav="pr">1. Pull request checks</a></li>
+      <li><a href="#summary" data-nav="summary">2. Job summary</a></li>
+      <li><a href="#terminal" data-nav="terminal">3. Local terminal</a></li>
+      <li><a href="#outside" data-nav="outside">Outside this prototype</a></li>
+    </ul>
+  </nav>
+</header>
+<p id="live" class="sr-only" role="status" aria-live="polite"></p>
+
+<div class="layout">
+<main>
+  <!-- Screen 1: pull request checks (generic wireframe, not a copy of any hosting product) -->
+  <section id="pr" aria-labelledby="pr-h">
+    <h2 id="pr-h" tabindex="-1">Pull request #42: <span id="pr-title"></span></h2>
+    <p class="muted mono" id="pr-branch"></p>
+    <div class="box">
+      <h3 style="margin-top:0">Files changed in this pull request</h3>
+      <ul id="pr-files" class="mono"></ul>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">Labels</h3>
+      <p id="pr-labels">No labels.</p>
+      <p class="muted">The check job does not add labels. Adding the <code>contract-change</code> label is a manual step and is <a href="#outside">outside this prototype</a>.</p>
+    </div>
+    <h3>Checks</h3>
+    <table>
+      <thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>ci / test (node 22, 24)</td>
+          <td><span class="pill dashed">Passed (context, not simulated)</span></td>
+          <td class="muted">Not simulated</td>
+        </tr>
+        <tr>
+          <td>invariantly / check</td>
+          <td><span id="job-status" class="pill"></span> <span id="job-cc" class="pill dashed" hidden>contract-change reported</span></td>
+          <td><a href="#summary" id="job-details">Details: job summary</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="row" style="margin-top:1rem">
+      <button type="button" id="rerun">Re-run check job</button>
+      <a class="btn" href="#outside">Merge pull request (outside this prototype)</a>
+    </p>
+  </section>
+
+  <!-- Screen 2: job summary -->
+  <section id="summary" aria-labelledby="summary-h" hidden>
+    <h2 id="summary-h" tabindex="-1">Job summary: invariantly / check</h2>
+    <p><a href="#pr">Back to pull request checks</a></p>
+    <div id="summary-loading" class="box" hidden><p>The check job is running. The summary appears when it finishes.</p></div>
+    <div id="summary-body">
+      <p class="mono" id="sum-cmd"></p>
+      <h3>Result</h3>
+      <p id="sum-result"></p>
+      <h3>Rule coverage</h3>
+      <div id="sum-coverage"></div>
+      <h3>Contract change since the base</h3>
+      <div id="sum-cc"></div>
+      <h3>About this job</h3>
+      <ul>
+        <li>Permissions: <code>contents: read</code>. No secrets read, no agent CLI installed, no AI call.</li>
+        <li>Test files are read as text; no repository test is run.</li>
+        <li>The job does not add labels. A contract change on its own does not fail the job.</li>
+      </ul>
+    </div>
+    <p><a href="#terminal">Reproduce locally in the terminal</a></p>
+  </section>
+
+  <!-- Screen 3: local terminal -->
+  <section id="terminal" aria-labelledby="terminal-h" hidden>
+    <h2 id="terminal-h" tabindex="-1">Local terminal: run check on the pull request branch</h2>
+    <p><a href="#summary">Back to job summary</a></p>
+    <p class="muted">Simulated terminal. The working copy is the pull request branch of the scenario selected under Test state. Known refs: <code>main</code>, <code>origin/main</code>.</p>
+    <form id="term-form" novalidate>
+      <div class="field">
+        <label for="t-file">Registry file</label>
+        <input type="text" id="t-file" name="file" value="invariants.yaml" autocomplete="off" spellcheck="false" aria-describedby="t-file-err">
+        <p class="error" id="t-file-err" hidden></p>
+      </div>
+      <div class="check"><input type="checkbox" id="t-base-on" checked><label for="t-base-on">Compare with a base ref (<code>--base</code>)</label></div>
+      <div class="field">
+        <label for="t-base">Base ref</label>
+        <input type="text" id="t-base" name="base" value="main" autocomplete="off" spellcheck="false" aria-describedby="t-base-err">
+        <p class="error" id="t-base-err" hidden></p>
+      </div>
+      <div class="check"><input type="checkbox" id="t-json"><label for="t-json">Machine output (<code>--json</code>)</label></div>
+      <p><button type="submit" class="primary" id="t-run">Run command</button></p>
+    </form>
+    <h3>Output</h3>
+    <pre class="term" id="t-out" aria-live="polite" tabindex="0" aria-label="Terminal output">No command run yet.</pre>
+  </section>
+
+  <!-- Boundary -->
+  <section id="outside" aria-labelledby="outside-h" hidden>
+    <h2 id="outside-h" tabindex="-1">Outside this prototype</h2>
+    <div class="outside-note">
+      <p>These steps exist around the flow but are not simulated here:</p>
+      <ul>
+        <li>Merging or closing the pull request.</li>
+        <li>Adding the <code>contract-change</code> label. The check job only reports a contract change in its summary; a maintainer applies the label by hand.</li>
+        <li>Editing <code>invariants.yaml</code> or the tests to fix a problem.</li>
+        <li><code>analyze</code>, <code>propose</code>, <code>generate</code>, the local panel and the sandbox (later build steps).</li>
+      </ul>
+    </div>
+    <p><a href="#pr">Back to pull request checks</a></p>
+  </section>
+
+  <section id="not-found" aria-labelledby="nf-h" hidden>
+    <h2 id="nf-h" tabindex="-1">This screen does not exist in the prototype</h2>
+    <p>The address points to a screen that is not part of this simulation.</p>
+    <p><a href="#pr">Go to pull request checks</a></p>
+  </section>
+</main>
+
+<aside class="teststate" aria-labelledby="ts-h">
+  <h2 id="ts-h">Test state (simulation control)</h2>
+  <p class="muted">Pick what the fictitious pull request changes. The check job re-runs.</p>
+  <fieldset>
+    <legend>Scenario</legend>
+    <div id="scenarios"></div>
+  </fieldset>
+  <p><button type="button" id="reset">Reset simulation</button></p>
+</aside>
+</div>
+
+<script>
+"use strict";
+(function () {
+  // ---- Fictitious fixtures -------------------------------------------------
+  var RULES = ["INV-01", "INV-02", "INV-03", "INV-04"];
+  var KNOWN_REFS = ["main", "origin/main"];
+  var BASE_LINKS = [
+    { id: "INV-01", file: "tests/lifecycle.test.ts", line: 12, test: "[INV-01] ships only after payment captured", active: true },
+    { id: "INV-02", file: "tests/refunds.test.ts", line: 8, test: "[INV-02] refund never exceeds captured amount", active: true },
+    { id: "INV-03", file: "tests/history.test.ts", line: 5, test: "[INV-03] history entries are append-only", active: true },
+    { id: "INV-03", file: "tests/history.test.ts", line: 31, test: "[INV-03] deleting an order keeps its history", active: true },
+    { id: "INV-04", file: "tests/cancel.test.ts", line: 9, test: "[INV-04] only a manager cancels a paid order", active: true }
+  ];
+
+  function links(patch) {
+    var out = BASE_LINKS.map(function (l) { return Object.assign({}, l); });
+    return patch ? patch(out) : out;
+  }
+
+  var SCENARIOS = [
+    { key: "clean", label: "Code change, all rules covered",
+      hint: "Changes one formatting helper outside contract paths.",
+      title: "Format order totals with currency", files: ["src/ui/format.ts"],
+      testFiles: 9, links: links(), untested: [], unknown: [], problems: null, cc: [] },
+    { key: "untested", label: "Removes the only test of a rule",
+      hint: "Deletes tests/refunds.test.ts.",
+      title: "Clean up refund tests", files: ["tests/refunds.test.ts (deleted)"],
+      testFiles: 8,
+      links: links(function (ls) { return ls.filter(function (l) { return l.id !== "INV-02"; }); }),
+      untested: [{ id: "INV-02", path: "rules[1]", skipped: 0 }], unknown: [], problems: null,
+      cc: [{ kind: "test-removed", id: "INV-02", file: "tests/refunds.test.ts", text: "guarding test removed: [INV-02] in tests/refunds.test.ts" }] },
+    { key: "contract-path", label: "Touches a contract path",
+      hint: "Edits orders/lifecycle.ts; every rule keeps its test.",
+      title: "Add express shipping shortcut", files: ["orders/lifecycle.ts", "src/ui/checkout.ts"],
+      testFiles: 9, links: links(), untested: [], unknown: [], problems: null,
+      cc: [{ kind: "contract-path", file: "orders/lifecycle.ts", glob: "orders/lifecycle.ts", text: "orders/lifecycle.ts changed; matches contract path \"orders/lifecycle.ts\"" }] },
+    { key: "skip", label: "Skips one guarding test",
+      hint: "Adds .skip to one of two [INV-03] tests.",
+      title: "Speed up history tests", files: ["tests/history.test.ts"],
+      testFiles: 9,
+      links: links(function (ls) { ls[3].active = false; return ls; }),
+      untested: [], unknown: [], problems: null,
+      cc: [{ kind: "test-skipped", id: "INV-03", file: "tests/history.test.ts", text: "guarding test newly skipped: [INV-03] in tests/history.test.ts:31" }] },
+    { key: "unknown-marker", label: "pytest marker names an unknown rule",
+      hint: "Adds a test marked invariant(\"INV-09\").",
+      title: "Add partial refund test", files: ["tests/test_refunds_partial.py"],
+      testFiles: 10, links: links(), untested: [],
+      unknown: [{ id: "INV-09", file: "tests/test_refunds_partial.py", line: 6, test: "test_partial_refund_rounds_down" }],
+      problems: null,
+      cc: [{ kind: "marker-added", id: "INV-09", file: "tests/test_refunds_partial.py", text: "test marker added: INV-09 in tests/test_refunds_partial.py (names no rule)" }] },
+    { key: "mixed", label: "Edits a rule statement (vitest + pytest repo)",
+      hint: "Rewords INV-01 in invariants.yaml; tests in both languages.",
+      title: "Clarify shipping rule wording", files: ["invariants.yaml"],
+      testFiles: 12,
+      links: links(function (ls) { ls.push({ id: "INV-01", file: "tests/test_lifecycle.py", line: 17, test: "test_ship_requires_captured_payment", active: true }); return ls; }),
+      untested: [], unknown: [], problems: null,
+      cc: [
+        { kind: "contract-path", file: "invariants.yaml", glob: "invariants.yaml", text: "invariants.yaml changed; matches contract path \"invariants.yaml\"" },
+        { kind: "rule-changed", id: "INV-01", field: "statement", text: "rule INV-01: statement changed" }
+      ] },
+    { key: "invalid", label: "Breaks the registry format",
+      hint: "Removes the rationale of INV-04.",
+      title: "Trim registry", files: ["invariants.yaml"],
+      testFiles: 9, links: [], untested: [], unknown: [],
+      problems: [{ path: "rules[3]", message: "missing required field \"rationale\"" }],
+      cc: [{ kind: "contract-path", file: "invariants.yaml", glob: "invariants.yaml", text: "invariants.yaml changed; matches contract path \"invariants.yaml\" (rule-level changes not compared: registry invalid)" }] },
+    { key: "bad-ref", label: "Job base ref cannot be found",
+      hint: "The job compares against a ref that is not available.",
+      title: "Add express shipping shortcut", files: ["orders/lifecycle.ts"],
+      testFiles: 9, links: links(), untested: [], unknown: [], problems: null, cc: [],
+      jobBase: "origin/release-9" }
+  ];
+
+  // ---- State ----------------------------------------------------------------
+  var state = { scenario: "clean", job: "done", timer: null, termTimer: null };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, children) {
+    var n = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === "text") n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function announce(msg) { var l = $("live"); l.textContent = ""; setTimeout(function () { l.textContent = msg; }, 30); }
+  function current() { return SCENARIOS.filter(function (s) { return s.key === state.scenario; })[0]; }
+
+  // ---- Simulated check engine ---------------------------------------------
+  function runCheck(s, file, base) {
+    if (file !== "invariants.yaml") return { exit: 2, error: "File not found: " + file };
+    if (base !== null && KNOWN_REFS.indexOf(base) === -1) return { exit: 2, error: "Unknown git ref for --base: " + base };
+    var r = { file: file, ok: true, ruleCount: RULES.length, problems: [] };
+    if (s.problems) {
+      r.ok = false; r.problems = s.problems;
+      return { exit: 1, json: Object.assign(r, base !== null ? { contractChange: ccJson(s, base) } : {}), s: s, base: base, invalid: true };
+    }
+    r.testFileCount = s.testFiles;
+    r.untested = s.untested;
+    r.unknownMarkers = s.unknown;
+    r.links = s.links;
+    r.ok = s.untested.length === 0 && s.unknown.length === 0;
+    if (base !== null) r.contractChange = ccJson(s, base);
+    return { exit: r.ok ? 0 : 1, json: r, s: s, base: base };
+  }
+  function ccJson(s, base) {
+    return { base: base, changed: s.cc.length > 0, reasons: s.cc.map(function (c) {
+      var o = { kind: c.kind }; ["file", "glob", "id", "field"].forEach(function (k) { if (c[k]) o[k] = c[k]; }); return o;
+    }) };
+  }
+  function humanLines(res) {
+    if (res.error) return [res.error];
+    var j = res.json, out = [];
+    if (res.invalid) {
+      out.push("✖ " + j.file + ": " + j.problems.length + " problem(s)");
+      j.problems.forEach(function (p) { out.push("  " + p.path + "  " + p.message); });
+    } else {
+      var scanned = j.testFileCount + " test file(s)";
+      if (j.ok) out.push("✔ " + j.file + ": " + j.ruleCount + " rule(s), each with an active test (" + scanned + ")");
+      else {
+        out.push("✖ " + j.file + ": " + (j.untested.length + j.unknownMarkers.length) + " problem(s) (" + scanned + ")");
+        j.untested.forEach(function (u) { out.push("  " + u.id + "  no active test" + (u.skipped ? " (" + u.skipped + " skipped or todo)" : "")); });
+        j.unknownMarkers.forEach(function (m) { out.push("  " + m.file + ":" + m.line + "  marker [" + m.id + "] names no rule in the registry: \"" + m.test + "\""); });
+      }
+    }
+    if (res.base !== null) {
+      var cc = res.s.cc;
+      if (cc.length === 0) out.push("✔ no contract change since " + res.base);
+      else {
+        out.push("⚑ contract-change since " + res.base + ": " + cc.length + " reason(s)");
+        cc.forEach(function (c) { out.push("  " + c.text); });
+      }
+    }
+    return out;
+  }
+
+  // ---- Screen 1 + 2 rendering ---------------------------------------------
+  function jobResult() {
+    var s = current();
+    return runCheck(s, "invariants.yaml", s.jobBase || "main");
+  }
+  function renderPR() {
+    var s = current();
+    $("pr-title").textContent = s.title;
+    $("pr-branch").textContent = "agent/pr-42 → main · opened by a coding agent (fictitious)";
+    var ul = $("pr-files"); clear(ul);
+    s.files.forEach(function (f) { ul.appendChild(el("li", { text: f })); });
+    var st = $("job-status"), cc = $("job-cc"), rerun = $("rerun");
+    if (state.job === "running") {
+      st.textContent = "Running…"; st.className = "pill"; cc.hidden = true; rerun.disabled = true;
+      return;
+    }
+    rerun.disabled = false;
+    var r = jobResult();
+    if (r.exit === 0) { st.textContent = "Passed"; st.className = "pill"; }
+    else if (r.exit === 1) { st.textContent = "Failed"; st.className = "pill strong"; }
+    else { st.textContent = "Error: could not run"; st.className = "pill strong"; }
+    cc.hidden = !(r.exit !== 2 && s.cc.length > 0);
+  }
+  function renderSummary() {
+    var running = state.job === "running";
+    $("summary-loading").hidden = !running;
+    $("summary-body").hidden = running;
+    if (running) return;
+    var s = current(), r = jobResult(), base = s.jobBase || "main";
+    $("sum-cmd").textContent = "$ invariantly check --base " + base;
+    var res = $("sum-result"); clear(res);
+    var cov = $("sum-coverage"); clear(cov);
+    var ccBox = $("sum-cc"); clear(ccBox);
+    if (r.exit === 2) {
+      res.appendChild(el("strong", { text: "Error (exit 2): " + r.error + "." }));
+      res.appendChild(document.createTextNode(" No coverage or contract-change result was produced. Check that the base ref exists in the job's checkout."));
+      cov.appendChild(el("p", { class: "muted", text: "Not checked." }));
+      ccBox.appendChild(el("p", { class: "muted", text: "Not checked." }));
+      return;
+    }
+    res.appendChild(el("strong", { text: r.exit === 0 ? "Passed (exit 0)." : "Failed (exit 1)." }));
+    res.appendChild(document.createTextNode(r.exit === 0 ? " Every rule has an active test and every marker names a rule." : " See the problems below."));
+    var j = r.json;
+    if (r.invalid) {
+      cov.appendChild(el("p", { text: "The registry is invalid, so tests were not linked to rules." }));
+      var t0 = el("table"); t0.appendChild(el("thead", null, [el("tr", null, [el("th", { scope: "col", text: "Where" }), el("th", { scope: "col", text: "Problem" })])]));
+      var b0 = el("tbody"); j.problems.forEach(function (p) { b0.appendChild(el("tr", null, [el("td", { class: "mono", text: p.path }), el("td", { text: p.message })])); });
+      t0.appendChild(b0); cov.appendChild(t0);
+    } else {
+      cov.appendChild(el("p", { text: j.ruleCount + " rule(s), " + j.testFileCount + " test file(s) scanned." }));
+      var t = el("table");
+      t.appendChild(el("thead", null, [el("tr", null, [el("th", { scope: "col", text: "Rule" }), el("th", { scope: "col", text: "Active tests" }), el("th", { scope: "col", text: "Status" })])]));
+      var b = el("tbody");
+      RULES.forEach(function (id) {
+        var act = j.links.filter(function (l) { return l.id === id && l.active; }).length;
+        var skipped = j.links.filter(function (l) { return l.id === id && !l.active; }).length;
+        b.appendChild(el("tr", null, [el("td", { class: "mono", text: id }), el("td", { text: String(act) + (skipped ? " (" + skipped + " skipped)" : "") }),
+          el("td", { text: act > 0 ? "covered" : "no active test" })]));
+      });
+      t.appendChild(b); cov.appendChild(t);
+      if (j.unknownMarkers.length) {
+        cov.appendChild(el("p", { text: "Markers that name no rule in the registry:" }));
+        var u = el("ul"); j.unknownMarkers.forEach(function (m) { u.appendChild(el("li", { class: "mono", text: m.file + ":" + m.line + "  [" + m.id + "] " + m.test })); });
+        cov.appendChild(u);
+      }
+    }
+    if (s.cc.length === 0) {
+      ccBox.appendChild(el("p", null, [el("strong", { text: "No contract change" }), " since " + base + "."]));
+    } else {
+      ccBox.appendChild(el("p", null, [el("strong", { text: "contract-change" }), " since " + base + ": " + s.cc.length + " reason(s). Needs a human review."]));
+      var ul = el("ul", { class: "reasons" });
+      s.cc.forEach(function (c) { ul.appendChild(el("li", { class: "mono", text: c.text })); });
+      ccBox.appendChild(ul);
+      ccBox.appendChild(el("p", { class: "muted", text: "Reported only: this does not change the job result. No label was added." }));
+    }
+  }
+
+  function startJob() {
+    clearTimeout(state.timer);
+    state.job = "running";
+    renderPR(); renderSummary();
+    announce("Check job running.");
+    state.timer = setTimeout(function () {
+      state.job = "done"; renderPR(); renderSummary();
+      announce("Check job finished: " + $("job-status").textContent + ".");
+    }, 700);
+  }
+
+  // ---- Screen 3: terminal form --------------------------------------------
+  function setError(input, msgEl, msg) {
+    if (msg) { msgEl.textContent = msg; msgEl.hidden = false; input.setAttribute("aria-invalid", "true"); }
+    else { msgEl.textContent = ""; msgEl.hidden = true; input.removeAttribute("aria-invalid"); }
+  }
+  function syncBase() { $("t-base").disabled = !$("t-base-on").checked; if ($("t-base").disabled) setError($("t-base"), $("t-base-err"), ""); }
+  function onRun(ev) {
+    ev.preventDefault();
+    var file = $("t-file").value.trim(), baseOn = $("t-base-on").checked, base = $("t-base").value.trim();
+    var first = null;
+    if (!file) { setError($("t-file"), $("t-file-err"), "Enter the registry file, for example invariants.yaml."); first = first || $("t-file"); }
+    else setError($("t-file"), $("t-file-err"), "");
+    if (baseOn && !base) { setError($("t-base"), $("t-base-err"), "Enter a git ref for --base, or clear the option."); first = first || $("t-base"); }
+    else setError($("t-base"), $("t-base-err"), "");
+    if (first) { first.focus(); announce("The command was not run. Fix the highlighted field."); return; }
+    var json = $("t-json").checked;
+    var cmd = "$ invariantly check" + (file !== "invariants.yaml" ? " " + file : "") + (baseOn ? " --base " + base : "") + (json ? " --json" : "");
+    var out = $("t-out"); out.textContent = cmd + "\nRunning…";
+    $("t-run").disabled = true;
+    clearTimeout(state.termTimer);
+    state.termTimer = setTimeout(function () {
+      var res = runCheck(current(), file, baseOn ? base : null);
+      var body = json && !res.error ? JSON.stringify(res.json, null, 2) : humanLines(res).join("\n");
+      out.textContent = cmd + "\n" + body + "\n\nexit code: " + res.exit;
+      $("t-run").disabled = false;
+      announce("Command finished with exit code " + res.exit + ".");
+    }, 400);
+  }
+
+  // ---- Navigation -----------------------------------------------------------
+  var SCREENS = ["pr", "summary", "terminal", "outside"];
+  function show(focus) {
+    var id = (location.hash || "#pr").slice(1);
+    var target = SCREENS.indexOf(id) >= 0 ? id : "not-found";
+    SCREENS.concat("not-found").forEach(function (s) { $(s).hidden = s !== target; });
+    document.querySelectorAll("[data-nav]").forEach(function (a) {
+      if (a.getAttribute("data-nav") === target) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    if (focus) { var h = $(target).querySelector("h2"); if (h) h.focus(); }
+  }
+
+  // ---- Test state + reset ---------------------------------------------------
+  function buildScenarios() {
+    var box = $("scenarios");
+    SCENARIOS.forEach(function (s, i) {
+      var id = "sc-" + s.key;
+      var input = el("input", { type: "radio", name: "scenario", id: id, value: s.key });
+      if (s.key === state.scenario) input.checked = true;
+      input.addEventListener("change", function () {
+        state.scenario = s.key; $("t-out").textContent = "No command run yet."; startJob();
+      });
+      box.appendChild(el("div", { class: "opt" }, [input, el("label", { for: id, text: (i + 1) + ". " + s.label }), el("small", { text: s.hint })]));
+    });
+  }
+  function reset() {
+    clearTimeout(state.timer); clearTimeout(state.termTimer);
+    state.scenario = "clean"; state.job = "done";
+    $("sc-clean").checked = true;
+    $("t-file").value = "invariants.yaml"; $("t-base").value = "main";
+    $("t-base-on").checked = true; $("t-json").checked = false; syncBase();
+    setError($("t-file"), $("t-file-err"), ""); setError($("t-base"), $("t-base-err"), "");
+    $("t-run").disabled = false;
+    $("t-out").textContent = "No command run yet.";
+    renderPR(); renderSummary();
+    if (location.hash !== "#pr") location.hash = "#pr"; else show(true);
+    announce("Simulation reset to the first scenario.");
+  }
+
+  buildScenarios();
+  $("term-form").addEventListener("submit", onRun);
+  $("t-base-on").addEventListener("change", syncBase);
+  $("rerun").addEventListener("click", startJob);
+  $("reset").addEventListener("click", reset);
+  window.addEventListener("hashchange", function () { show(true); });
+  renderPR(); renderSummary(); show(false);
+})();
+</script>
+</body>
+</html>
