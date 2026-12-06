@@ -96,7 +96,7 @@ describe("check --base: contract-change reasons", () => {
   });
 
   it("[INV-09] reports a re-worded or re-statused rule with its id", async () => {
-    const edited = registry([{ id: "INV-01", statement: "Changed." }, { id: "INV-02", status: "retired" }]);
+    const edited = registry([{ id: "INV-01", statement: "Changed." }, { id: "INV-02", status: "approved" }]);
     expect(await reasons({ "invariants.yaml": edited })).toEqual([
       { kind: "contract-path", path: "invariants.yaml" },
       { kind: "registry", path: "invariants.yaml", ruleId: "INV-01" },
@@ -201,6 +201,13 @@ describe("check --base on the CLI", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("⚑ contract-change since main: 1 reason(s)");
     expect(r.stdout).toMatch(/contract-path\s+src\/core\/x\.ts\s+matches src\/core\/\*\*/);
+  });
+
+  it("names the matched glob only on contract-path lines", () => {
+    const root = fixture(baseFiles, { "invariants.yaml": registry([{ id: "INV-01" }, { id: "INV-02" }], ["invariants.yaml"]) });
+    const lines = run(root, "check", "invariants.yaml", "--base", "main").stdout.split("\n");
+    expect(lines).toContain("  contract-path  invariants.yaml  matches invariants.yaml");
+    expect(lines).toContain("  registry       invariants.yaml");
   });
 
   it("[INV-09] says so when there is no contract change, and gives changed: false in JSON", () => {
