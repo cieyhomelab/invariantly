@@ -6,7 +6,7 @@ Source: issue #14 (E02-S02, epic #12, depends on #13 — closed). Design authori
 
 ## 📝 TLDR
 
-The owner's pilot has Python repositories as well as TypeScript ones. Their tests mark rules with `@pytest.mark.invariant("INV-NN")` (the syntax `docs/format.md` already documents), but `invariantly check` reads only vitest `[INV-NN]` names today, so every rule a pytest suite guards is reported as untested. Proposed: `check` also finds pytest test files, reads their invariant, skip and xfail markers as text without running Python, and combines them with vitest markers in the same report, exit codes and `--json` output. A green check confirms static marker coverage under the scanner’s fixed rules. Project-specific pytest collection and test outcomes are outside that guarantee.
+The owner's pilot has Python repositories as well as TypeScript ones. Their tests mark rules with `@pytest.mark.invariant("INV-NN")` (the syntax `docs/format.md` already documents), but `invariantly check` reads only vitest `[INV-NN]` names today, so every rule a pytest suite guards is reported as untested. Proposed: `check` also finds pytest test files, reads their invariant, skip and xfail markers as text without running Python, and combines them with vitest markers in the same report, exit codes and `--json` output. A green check confirms static marker coverage under the supported pytest configuration and source markers. Runtime collection and test outcomes are outside that guarantee.
 
 ## 📝 Problem Statement
 
@@ -18,7 +18,7 @@ The owner's pilot has Python repositories as well as TypeScript ones. Their test
 
 Extend `check` with a second, Python-specific scanner beside the existing vitest scanner in `check.ts`:
 
-1. **Discovery.** The directory walk also collects pytest files: `test_*.py` and `*_test.py` (pytest's default `python_files`). Python files under a `venv` or `site-packages` path segment are excluded. Directories already skipped for every file stay skipped: dot-directories (so `.venv` and `.tox`), `node_modules`, `dist`, `build`, `coverage`. The JavaScript file set does not change.
+1. **Discovery.** The directory walk also collects Python test files using the supported pytest settings, with `test_*.py` and `*_test.py` as the default filename patterns. Python files under a `venv` or `site-packages` path segment are excluded. Directories already skipped for every file stay skipped: dot-directories (so `.venv` and `.tox`), `node_modules`, `dist`, `build`, `coverage`. The JavaScript file set does not change.
 2. **Scanning.** A small text tokenizer for Python (comments, all string forms including triple-quoted and prefixed strings, brackets, line continuations, indentation) finds decorators, `def`/`async def`, `class` and `pytestmark = …` statements. It never imports, compiles or runs the file.
 3. **Linking.** Each collected pytest test becomes one or more `TestLink`s, in the same shape vitest tests use. Unknown ids become `unknownMarkers`. The existing rule loop computes `untested` across both kinds unchanged.
 
@@ -33,7 +33,8 @@ Extend `check` with a second, Python-specific scanner beside the existing vitest
 ### Capability: check-test-discovery
 
 **MODIFIED** — `check` scans `*.test.*` / `*.spec.*` files under the registry's directory (BACKWARD_COMPATIBILITY.md §4).
-- WHEN `check` runs, THEN it also scans files named `test_*.py` or `*_test.py` under the registry's directory, except Python files under a `venv` or `site-packages` path segment, and except directories already skipped for all files.
+- WHEN `check` runs, THEN it also scans Python files under the registry directory selected by the supported `testpaths`, `python_files` and `norecursedirs` settings, except Python files under a `venv` or `site-packages` path segment, and except directories already skipped for all files.
+- WHEN `addopts` contains a supported `-m "not NAME"` filter, THEN a Python test with the named static mark is deselected and provides no coverage.
 - WHEN a repository contains only vitest files, THEN the scanned set, `testFileCount` and report are unchanged.
 - WHEN a repository contains both, THEN `testFileCount` counts both kinds and one report covers both.
 - Frozen by: existing `[INV-07] reports every problem in one run, across files` and `passes when every rule has an active test…` in `packages/cli/test/check.test.ts` (characterization step 1.1 pins the JS-only discovery set before the change).
@@ -46,12 +47,13 @@ Extend `check` with a second, Python-specific scanner beside the existing vitest
 - WHEN one marker lists several ids (`invariant("INV-01", "INV-02")`), or a test carries several invariant markers, THEN each id links.
 - WHEN a module or class assigns `pytestmark = pytest.mark.invariant(…)` (alone, or in a list or tuple), THEN it applies to every collected test in that scope.
 - WHEN an invariant marker names an id not in the registry, THEN `check` reports the file, the line of the decorated `def`/`class` (or of the `pytestmark` assignment) and the id in `unknownMarkers`, and exits `1`.
-- WHEN a test, its class or its module carries a decorator or `pytestmark` entry whose last dotted name is `skip`, `skipif`, `xfail`, `skipIf`, `skipUnless` or `expectedFailure`, THEN its links are inactive. This matches any prefix (`pytest.mark.skip`, `mark.skip`, `unittest.skip`, a bare `@skip`), with any condition or arguments. A rule guarded only by such tests is reported untested, with the count in `skipped`.
+- WHEN a test, its class or its module carries a decorator or `pytestmark` entry whose last dotted name is `skip`, `xfail`, `skipIf`, `skipUnless` or `expectedFailure`, THEN its links are inactive. This matches any prefix (`pytest.mark.skip`, `mark.skip`, `unittest.skip`, a bare `@skip`), with any condition or arguments. A rule guarded only by such tests is reported untested, with the count in `skipped`.
+- WHEN an otherwise active Python test has a `skipif` decorator or inherited `pytestmark` entry, THEN it counts as covered and emits a warning, “coverage depends on a runtime condition”. The scanner does not evaluate the condition.
 - WHEN a module calls `pytest.skip(…, allow_module_level=True)` or raises `SkipTest` / `unittest.SkipTest` at module level, THEN every test in the module is inactive.
 - WHEN a module or class sets `__test__ = False`, or a `Test*` class defines `__init__`, THEN pytest does not collect it, and its functions link nothing. Their invariant ids are still checked for unknown ids.
 - WHEN an invariant marker appears in a comment, a string or docstring, on a non-test function such as a fixture or helper, or in `conftest.py`, THEN it links no test. A marker of the first kind is ignored entirely. A marker on a non-test function in a test file is still checked for unknown ids.
 - WHEN `check` runs on any repository, THEN no Python interpreter, pytest or package manager is started and nothing is installed — Hypothesis in particular (R08).
-- WHEN the scanner detects an unterminated string or unbalanced brackets, THEN no test in that file contributes coverage or skipped counts. Complete markers recognized before the fault still participate in unknown-id reporting.
+- WHEN the scanner detects an unterminated string or unbalanced brackets, THEN no test in that file contributes coverage or skipped counts. The report names the file and first fault position as the reason coverage was withheld. Complete markers recognized before the fault still participate in unknown-id reporting.
 - Frozen by: none — new behavior; new `[INV-05]`/`[INV-07]`/`[INV-08]` tests in Phase 2 cover it.
 
 ## 📝 Architecture
@@ -59,22 +61,28 @@ Extend `check` with a second, Python-specific scanner beside the existing vitest
 ```mermaid
 flowchart LR
   CLI["index.ts — check command (existing; help text changed)"] --> CF["checkFile (existing)"]
-  CF --> W["findTestFiles (existing; + pytest patterns)"]
+  CF --> CFG["Read pytest configuration"]
+  CFG --> W["findTestFiles (existing; + pytest patterns)"]
   W -->|"*.test.* / *.spec.*"| JS["findTests — vitest scanner (existing, unchanged)"]
   W -->|"test_*.py / *_test.py"| PY["findPytestTests — Python scanner (new)"]
   JS --> L["TestLink[] (existing shape)"]
   PY --> L
+  PY --> D["Source diagnostics on stderr"]
+  CFG --> D
   L --> R["untested / unknownMarkers / links (existing)"]
 ```
 
-Takeaway: the only new component is a Python scanner. Everything after it — `TestLink`, the untested computation, output and exit codes — is reused as is.
+Configuration narrows the Python discovery and marker sets before linking. The scanner passes source diagnostics to the CLI separately from coverage links.
 
-- **Module.** The scanner lives in `packages/cli/src/check.ts`, next to the vitest scanner. That keeps it inside an existing contract path. It needs no `invariants.yaml` change, and the `[INV-05]` import-allowlist test (exact imports of `check.ts`) and the `[INV-06]` file list keep guarding it without edits. It exports `findPytestTests(source): FoundTest[]` for unit tests, mirroring `findTests`. It is not added to the package `exports`.
+- **Module.** The scanner and static config handling live in `packages/cli/src/check.ts`, next to the vitest scanner. That keeps it inside an existing contract path. It needs no `invariants.yaml` change, and the `[INV-05]` import-allowlist test (exact imports of `check.ts`) and the `[INV-06]` file list keep guarding it without edits. It exports `findPytestTests(source): FoundTest[]` for unit tests, mirroring `findTests`. It is not added to the package `exports`.
 - **Shared types.** `FoundTest` (`kind`, `name`, `line`, `active`, `ownMarkers`, `markers`) is reused. `kind: "suite"` is a test class; `kind: "test"` is a collected function or method.
-- **Collected tests** follow pytest defaults, read statically: module-level functions named `test*`; methods named `test*` in classes named `Test*`, nested to any depth through eligible classes. Base classes and inheritance do not affect eligibility. Functions defined inside functions are not collected. `pytest.ini`, `pyproject.toml` and `setup.cfg` settings (`python_files`, `python_functions`, `python_classes`, `testpaths`) are not read.
+- **Configuration.** In the registry directory, use the first applicable file in this order: `pytest.ini` (`[pytest]`, even if empty), `pyproject.toml` (`[tool.pytest]` or `[tool.pytest.ini_options]`, native table first), `tox.ini` (`[pytest]`), `setup.cfg` (`[tool:pytest]`). Do not merge files or launch pytest. Read `testpaths` as root-relative discovery roots, using the registry directory when unset or empty. Read `python_files` as basename globs replacing the defaults and `norecursedirs` as directory basename globs pruning Python discovery in addition to the CLI’s existing exclusions. Accept whitespace-separated lists, including multiline values, and TOML arrays. [pytest configuration reference](https://docs.pytest.org/en/stable/reference/customize.html)
+- **Marker filtering.** Tokenize string-valued `addopts` with quote handling and read array-valued `addopts` as argument tokens. Support a single negated marker name in `-m "not NAME"`, using the last `-m` if repeated. Match exact names from literal `pytest.mark.NAME` decorators and `pytestmark` entries at module, class and function scope. A deselected test produces no coverage or skipped count. Unsupported selection expressions and malformed supported configuration produce a diagnostic and withhold Python coverage, while vitest scanning continues. CLI overrides, environment options, plugins and other pytest settings are outside this scope. [pytest marker selection](https://docs.pytest.org/en/stable/example/markers.html)
+- **Eligible tests.** Module-level functions named `test*` and methods named `test*` in classes named `Test*` or classes with a direct syntactic base name ending in `TestCase` (including dotted names such as `unittest.TestCase`). Nested classes may qualify through eligible parent classes. Imports, aliases and transitive inheritance are not resolved. Functions defined inside functions are not eligible.
 - **Recognized marker spellings.** The scanner uses a literal spelling for invariant markers and a broader match for skip markers to reduce the chance of crediting a skipped test.
   - **Invariant markers** must be spelled exactly `pytest.mark.invariant(…)`. Aliases such as `from pytest import mark` or `inv = pytest.mark.invariant` are not resolved, so a test marked through an alias shows up as untested.
-  - **Inactivating markers** match on the last dotted name only: `skip`, `skipif`, `xfail`, `skipIf`, `skipUnless`, `expectedFailure`, whatever the prefix. So `@mark.skip`, `@skip` (after `from unittest import skip`) and `@pytest.mark.xfail(strict=True)` all count.
+  - **Conditional skips** match final name `skipif` and warn for otherwise active links.
+  - **Inactivating markers** match on the last dotted name only: `skip`, `xfail`, `skipIf`, `skipUnless`, `expectedFailure`, whatever the prefix. So `@mark.skip`, `@skip` (after `from unittest import skip`) and `@pytest.mark.xfail(strict=True)` all count.
 - **Scope switches** that pytest applies before running a test are read statically:
   - `pytest.skip(…, allow_module_level=True)` or `raise SkipTest` / `unittest.SkipTest` at module level makes the module inactive.
   - `__test__ = False` in a module or class body, or `def __init__` in a `Test*` class, means pytest does not collect it.
@@ -85,11 +93,12 @@ Takeaway: the only new component is a Python scanner. Everything after it — `T
 
 ## 📝 API Contracts
 
-No contract shape changes:
+Preserve the JSON shape and exit codes:
 
 - **Exit codes** (INV-08, BACKWARD_COMPATIBILITY.md §2): unchanged meanings. pytest problems map to the existing `1`; an unreadable `.py` file maps to the existing `2` (the same path as an unreadable `.ts` file).
 - **`check --json`** (§3): same fields. `links[]` and `unknownMarkers[]` may now hold `.py` files; `test` holds the pytest node path; `testFileCount` counts both kinds. No new field.
 - **Discovery set** (§4): widened. §4 states "widening it is compatible". `BACKWARD_COMPATIBILITY.md` §4 text is updated to name the pytest patterns.
+- **Diagnostics.** Write warnings to stderr in both modes. Report the first lexical fault per file as a registry-relative `file:line:column` with one-based coordinates and a message that the file supplies no coverage. Use the offending token, the unmatched opener, or the start of an unterminated string as the fault position. For `skipif`, report the test location and “coverage depends on a runtime condition”. Warnings do not change the exit code by themselves.
 - **Human output and `--help`**: the help line for `check` names both file kinds. Message wording is not a contract.
 
 The implementation PR changes `check.ts`, a contract path: it carries `contract-change` and needs a human maintainer's review (AGENTS.md Always #1). It does not change the registry format, the schema or a rule.
@@ -98,7 +107,7 @@ The implementation PR changes `check.ts`, a contract path: it carries `contract-
 
 | Case | Behavior |
 |---|---|
-| `@pytest.mark.skipif(sys.platform == "win32", …)` on Linux CI | Inactive, as the acceptance criteria require. The condition is not evaluated. The rule needs an unconditional active test to count. Documented in `docs/format.md`. |
+| `@pytest.mark.skipif(sys.platform == "win32", …)` on Linux CI | Covered with a warning when otherwise active. The condition is not evaluated. Documented in `docs/format.md`. |
 | `xfail(strict=True)` | Inactive. An expected failure does not guard a promise. |
 | `pytest.skip()` inside a test body, or `pytest.importorskip()` | Not detected: whether it runs depends on executing code. The test counts active. Documented as a known limitation. Module-level `pytest.skip(…, allow_module_level=True)` and `raise SkipTest` *are* detected. |
 | `@skip` / `@mark.skip` through an import alias | Inactive (inactivating markers match on the last name). |
@@ -107,9 +116,9 @@ The implementation PR changes `check.ts`, a contract path: it carries `contract-
 | `pytestmark = [pytest.mark.skip, pytest.mark.invariant("INV-01")]` at module level | Every test in the module links INV-01 inactive. |
 | Marker on a fixture or helper (`def make_order()`) | No link. An unknown id in it is still reported. |
 | Invariant marker spelled through an alias (`@mark.invariant`) | Ignored. The rule shows as untested — visible, not silent coverage. |
-| Detectable lexical fault, such as an unterminated string or unbalanced brackets | The file still counts toward `testFileCount`, but provides no test links or skipped counts. Report unknown ids from complete markers recognized before the fault. The check continues scanning other files. The tokenizer does not validate all Python syntax. |
-| `pytest.ini` sets `testpaths = tests`, and `examples/test_demo.py` has a qualifying marker | The marker counts under fixed discovery even if pytest configuration excludes the file. |
-| `class OrderChecks(TestCase)` defines a marked test method | The method provides no coverage. Its marker is still checked for unknown ids. |
+| Detectable lexical fault, such as an unterminated string or unbalanced brackets | The file still counts toward `testFileCount`, but provides no test links or skipped counts. Report unknown ids from complete markers recognized before the fault. The report includes the first fault position, and scanning continues in other files. The tokenizer checks lexical structure only. |
+| `pytest.ini` sets `testpaths = tests`, and `examples/test_demo.py` has a qualifying marker | The file is outside the configured discovery roots and supplies no coverage. |
+| `class OrderChecks(TestCase)` defines a marked test method | The method is eligible by the base name suffix. An imported alias with a different suffix supplies no eligibility. |
 | `test_x.py` inside `venv/`, `.venv/`, `site-packages/`, `node_modules/` | Not scanned. |
 | `test_x.py` in `build/` or `dist/` | Not scanned (existing skip, applies to all files). |
 | A `.test.ts` file inside a `venv/` directory | Still scanned, as today: JS discovery is unchanged. |
@@ -119,9 +128,9 @@ The implementation PR changes `check.ts`, a contract path: it carries `contract-
 
 ## 📝 Risks & Impact Review
 
-- **Static reading can miss what pytest decides at runtime** (aliases, dynamic marks from `conftest.py` hooks, runtime skips). The design leans toward reporting a rule as untested rather than counting a skipped test. Runtime skips, project-specific collection settings, and Python syntax errors outside the tokenizer’s checks can all make a marked test appear active under the static rules.
+- **Static reading can miss what pytest decides at runtime** (aliases, dynamic marks from `conftest.py` hooks, runtime skips). The design leans toward reporting a rule as untested rather than counting a skipped test. Runtime skips, unsupported collection settings, and Python syntax errors outside the tokenizer’s checks can all make a marked test appear active under the static rules.
 - **An upgrade can turn a green `check` red.** A repository that already has `test_*.py` files with invariant markers naming retired or foreign ids exits `0` today and `1` after upgrading, because those markers become `unknownMarkers`. The exit codes keep their documented meanings (§2), but the result for the same repository changes. The release notes must say so. The fix on the user's side is to correct the marker or the registry.
-- **Hard-to-reverse surfaces.** Only the widened discovery set (§4). Once users rely on `test_*.py` being scanned, narrowing it would be breaking. The patterns are pytest's own defaults, so they are unlikely to need narrowing.
+- **Hard-to-reverse surfaces.** The supported configuration formats, discovery rules and stderr diagnostics become observable behavior. Keep the compatibility documentation aligned with the supported scope.
 - **Contract path.** The implementation edits `check.ts`: it is a `contract-change` PR that needs a human review, and automation must not merge it (automerge `humanOnlyLabels`).
 - **No new rule.** INV-05..INV-08 are already framework-neutral ("the repository's tests or code", "every test marker"). This spec adds pytest-specific tests under those ids and does not change their `statement`, `status` or `id`.
 
@@ -141,13 +150,13 @@ None is superseded. Owner: project owner.
 | # | Question | Applied default | Why | Confirm? |
 |---|---|---|---|---|
 | Q1 | Default pytest file globs and exclusions? | `test_*.py`, `*_test.py`. Python files under `venv` or `site-packages` path segments excluded. Existing skips (dot-dirs incl. `.venv`, `node_modules`, `dist`, `build`, `coverage`) kept. JS discovery unchanged. | pytest's own default `python_files`. Applying the Python exclusions to `.py` files only avoids narrowing the JS set (a §4 breaking change). | reversible |
-| Q2 | Read `python_files` / `testpaths` from pytest config files? | Fixed discovery. A marker can count even if pytest configuration excludes the test. | A green check guarantees static marker coverage. | confirmed |
-| Q3 | Which marker spellings to recognize? | Invariant: exactly `pytest.mark.invariant`, no aliases. Skip/xfail: any decorator whose last name is `skip`, `skipif`, `xfail`, `skipIf`, `skipUnless` or `expectedFailure`. | Literal invariant matching and broad skip matching favor reporting uncertain coverage as untested. | reversible |
+| Q2 | Honor pytest collection settings? | Read the four supported config files and apply `testpaths`, `python_files`, `norecursedirs` and supported negated marker filters. | Excluded Python tests supply no coverage. | confirmed |
+| Q3 | Which marker spellings to recognize? | Literal invariant markers. Unconditional skips and xfails are inactive. `skipif` supplies coverage with a warning when otherwise active. | Conditions remain unevaluated. | confirmed |
 | Q4 | Support `pytestmark = …` at module and class level? | Yes, for invariant and skip/skipif/xfail marks. | Without it, a module-level `pytestmark = pytest.mark.skip` would make skipped tests count as coverage, which is exactly what INV-07 forbids. | reversible |
 | Q5 | Where does the scanner live? | In `packages/cli/src/check.ts`. | Keeps it inside an existing contract path and under the existing INV-05/INV-06 import tests. A new module would escape both and require an `invariants.yaml` change (ask-first). | reversible |
 | Q6 | Add a new rule for pytest? | No. Add pytest tests under INV-05, INV-07 and INV-08. | The existing statements already cover any test framework. Adding a rule is ask-first. | reversible |
-| Q7 | Credit markers in files with detectable lexical faults? | Withhold coverage from the entire file. | A marker before the fault cannot make the file count as coverage. | confirmed |
-| Q8 | Recognize classes based on a `TestCase` base? | Use the `Test*` class name rule only. | Keeps eligibility independent of imports and inheritance. | confirmed |
+| Q7 | Credit markers in files with detectable lexical faults? | Withhold coverage from the entire file and report the first fault position. | A marker before the fault cannot make the file count as coverage. | confirmed |
+| Q8 | Recognize classes based on a `TestCase` base? | Accept `Test*` classes and direct base names ending in `TestCase`. | Supports common unittest spellings without resolving imports. | confirmed |
 
 ## 📋 Phasing
 
@@ -166,22 +175,22 @@ Each phase is independently shippable. Phase 1 is inert until Phase 2 wires it i
 
 ### Phase 2 — Discovery, linking and docs
 
-4. **Discovery.** In `findTestFiles`, also collect `test_*.py` / `*_test.py`, excluding Python files with a `venv` or `site-packages` path segment. Dispatch by extension in `checkFile` to `findTests` or `findPytestTests`. Extend the step-1 characterization test: `test_e.py` now counts (`testFileCount` 4); `venv/c.test.ts` is still scanned; `venv/test_f.py` and `lib/site-packages/test_g.py` are not.
+4. **Discovery.** In `findTestFiles`, also collect `test_*.py` / `*_test.py`, excluding Python files with a `venv` or `site-packages` path segment. Read supported configuration, apply discovery and marker filtering, and route diagnostics to stderr at the CLI boundary. Dispatch by extension in `checkFile` to `findTests` or `findPytestTests`. Extend the step-1 characterization test: `test_e.py` now counts (`testFileCount` 4); `venv/c.test.ts` is still scanned; `venv/test_f.py` and `lib/site-packages/test_g.py` are not.
 5. **Behavior tests** in `packages/cli/test/check.test.ts`, one per acceptance criterion of #14, each named with its rule:
    - `[INV-07] links a pytest test function marked invariant("INV-02")`
    - `[INV-07] a marker on a pytest test class covers every test in it`
    - `[INV-07] several ids in one pytest marker, and several markers on one test, each count`
    - `[INV-07] reports the file and line of a pytest marker that names an unknown rule`
-   - `[INV-07] does not count a pytest test that is also skip / skipif / xfail` (parameterized over function, class and `pytestmark` levels, and alias spellings)
+   - `[INV-07] does not count a pytest test that is also skip / xfail` (parameterized over function, class and `pytestmark` levels, and alias spellings)
    - `[INV-07] does not count tests in a module skipped at module level, or in a class pytest does not collect`
-   - `[INV-07] withholds all coverage from a Python file with a detectable lexical fault` — put a valid marked test and a complete unknown-id marker before the fault. Assert they supply no coverage, the unknown id is reported, and a valid sibling file still supplies coverage.
-   - `[INV-07] uses fixed discovery even when pytest testpaths excludes a marked file`
-   - `[INV-07] uses the Test prefix for class eligibility regardless of base names` — a marked method in `OrderChecks(TestCase)` supplies no coverage and its unknown id is still reported.
+   - `[INV-07] credits pytest tests selected by static configuration and warns on skipif` — parameterize one case over the four config files. Give each of `testpaths`, `python_files`, `norecursedirs`, `-m "not slow"` and unconditional skip its own independently excluded test and rule. Verify an otherwise eligible `skipif` case covers its rule and emits the warning.
+   - `[INV-07] withholds file coverage and reports the first Python lexical fault` — put a valid marked test and a complete unknown-id marker before the fault. Assert they supply no coverage, the report includes the relative file and first fault line and column, the unknown id is reported, and a valid sibling file still supplies coverage.
+   - `[INV-07] credits methods in Test-prefixed classes and direct bases ending in TestCase` — exercise both eligibility routes and a nonmatching alias that supplies no coverage.
    - `[INV-07] combines vitest and pytest markers in one report`
    - `[INV-05] never runs Python or installs anything when scanning pytest files` — fixture `test_a.py` whose execution would write a sentinel file (and a `conftest.py` doing the same); assert no sentinel appears, and that the existing import-allowlist test still passes unchanged.
 6. **CLI test** in `cli.test.ts`: `[INV-08] exits 0 for a pytest-only repository whose rules all have active tests, 1 when one is only skipped`. Runs the built `dist/`.
 7. **Docs, in the same PR.**
-   - `docs/format.md`: replace "pytest support is planned" with the supported spellings, scopes, skip semantics and limits (runtime skips, aliases, fixed discovery, Test-prefixed classes, and file-wide suppression on detectable lexical faults).
+   - `docs/format.md`: replace "pytest support is planned" with the supported spellings, scopes, skip semantics and limits (runtime skips, configuration and marker-filter scope, conditional-skip warnings, class-name and base-name rules, and lexical fault diagnostics).
    - `README.md`: move pytest `check` out of the planned list.
    - `--help` in `index.ts`: name `test_*.py` / `*_test.py`.
    - `BACKWARD_COMPATIBILITY.md` §4: name the pytest patterns and the Python-only exclusions.
