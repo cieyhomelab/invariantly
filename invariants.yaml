@@ -39,14 +39,14 @@ rules:
     rationale: A checker that ran repository code would execute untrusted code in CI, and one that wrote files could quietly change the promises it is meant to guard.
     status: approved
     check: example
-    components: [packages/cli/src/check.ts]
+    components: [packages/cli/src/check.ts, packages/cli/src/git.ts, packages/cli/src/base.ts]
   - id: INV-06
     statement: "`invariantly check` makes no network call and no AI call."
     source: "Product brief R03 (CI checks run without any AI call); D13"
     rationale: CI must stay deterministic and free of credentials; a network or AI call would make the gate flaky, costly and a channel for leaking repository content.
     status: approved
     check: architecture
-    components: [packages/cli/src/check.ts]
+    components: [packages/cli/src/check.ts, packages/cli/src/git.ts, packages/cli/src/base.ts]
   - id: INV-07
     statement: "`invariantly check` reports, in one run, every rule without an active guarding test (a skipped or todo test does not count) and every test marker that names a rule not in the registry."
     source: "docs/format.md (Linking tests to rules); issue #13 (E02-S01)"
@@ -61,9 +61,19 @@ rules:
     status: approved
     check: integration
     components: [packages/cli/src/check.ts, packages/cli/src/index.ts]
+  # INV-09 guards `check --base` (issue #15, E02-S03).
+  - id: INV-09
+    statement: "`invariantly check --base` reports a contract change for every changed contract path, every added, removed or re-worded rule, and every guarding test removed or newly skipped since the merge base, and never changes the exit code because of it."
+    source: "Issue #15 (E02-S03); .ai/specs/2026-12-06-check-base-contract-change.md; OD-01, OD-05"
+    rationale: A change to a promise that the report misses never reaches a human, and an exit code driven by the report would turn an advisory signal into a gate nobody approved.
+    status: approved
+    check: integration
+    components: [packages/cli/src/base.ts, packages/cli/src/git.ts, packages/cli/src/index.ts]
 
 contract_paths:
   - invariants.yaml
   - schema/**
   - packages/cli/src/validate.ts
   - packages/cli/src/check.ts
+  - packages/cli/src/git.ts
+  - packages/cli/src/base.ts

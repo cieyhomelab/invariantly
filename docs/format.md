@@ -10,7 +10,7 @@ Version 0 is a draft. It may change before 1.0; every change will bump `version`
 |---|---|---|
 | `version` | yes | Format version. Must be `0`. |
 | `rules` | yes | At least one rule. |
-| `contract_paths` | no | Files and globs whose changes change the promises. A pull request that touches them is labelled `contract-change` and needs a human. |
+| `contract_paths` | no | Files and globs whose changes change the promises, relative to the registry's directory with `/` separators (`*` and `?` match within one path segment, `**` matches any number of segments; a path without a glob character matches exactly). `invariantly check --base <ref>` reports a `contract-path` reason for every changed file that matches; a pull request that touches them is meant to be labelled `contract-change` and to need a human. |
 
 ## Rule
 
@@ -27,6 +27,8 @@ Version 0 is a draft. It may change before 1.0; every change will bump `version`
 ## Linking tests to rules
 
 A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links tests to rules and fails when a rule has no active test or a marker names a rule that does not exist. It reads files as text and never runs Python or pytest.
+
+Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check` also reports, without changing the exit code, every changed contract path, every rule added, removed or re-worded (`statement` or `status`), and every guarding test removed (`marker-removed`) or newly skipped (`skip-added`) since the merge base of `<ref>` and `HEAD`. A test moved from one file to another keeps its coverage and is not reported.
 
 ### vitest
 

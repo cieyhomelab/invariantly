@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { BaseRefError, compareWithBase, type BaseComparison } from "./base.js";
 import { checkFile, type CheckResult } from "./check.js";
+import { GitError } from "./git.js";
 import { validateFile, type Result } from "./validate.js";
 
 const pkg = readJson<{ version: string }>("../package.json");
@@ -11,17 +13,24 @@ const HELP = `invariantly ${pkg.version}
 
 Usage:
   invariantly validate [file] [--json]   Check a registry (default: invariants.yaml)
-  invariantly check [file] [--json]      Validate the registry, then check that every rule has an
+  invariantly check [file] [--json] [--base <ref>]
+                                         Validate the registry, then check that every rule has an
                                          active [INV-NN] test and every marker names a rule
                                          (scans *.test.* / *.spec.* files and pytest's test_*.py /
                                          *_test.py files under the registry's directory)
+    --base <ref>                         Also report whether the commits since the merge base of
+                                         <ref> and HEAD change a contract path, a rule, or remove
+                                         or skip a guarding test. Advisory: never changes the exit
+                                         code. Compares commits only; reads .git, runs no git.
   invariantly --version
   invariantly --help
 
 Exit codes:
   validate  0 valid, 1 invalid registry, 2 usage or file error.
   check     0 valid and every rule linked, 1 invalid registry, a rule without an active test
-            or a marker naming an unknown rule, 2 usage or file error.
+            or a marker naming an unknown rule, 2 usage or file error (with --base also an
+            unknown ref, a missing merge base or a repository the reader cannot handle).
+--json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/cieyhomelab/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
 async function main(argv: string[]): Promise<number> {
@@ -32,6 +41,7 @@ async function main(argv: string[]): Promise<number> {
       allowPositionals: true,
       options: {
         json: { type: "boolean", default: false },
+        base: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
       },
@@ -56,10 +66,32 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  const ref = values.base;
+  if (ref !== undefined && (command !== "check" || ref === "" || ref.startsWith("-"))) {
+    console.error(`${command !== "check" ? "--base works only with check" : `invalid base ref: ${ref}`}\n\n${HELP}`);
+    return 2;
+  }
+
+  // The comparison runs first, so a missing ref prints no report at all.
+  let comparison: BaseComparison | undefined;
+  if (ref !== undefined) {
+    try {
+      comparison = await compareWithBase(file, schema, ref);
+    } catch (error) {
+      if (error instanceof BaseRefError || error instanceof GitError) {
+        console.error(error.message);
+        return 2;
+      }
+      const err = error as NodeJS.ErrnoException;
+      console.error(err.code === "ENOENT" ? `File not found: ${err.path ?? file}` : `Cannot read ${err.path ?? file}: ${err.message}`);
+      return 2;
+    }
+  }
+
   let result: Result | CheckResult;
   try {
     result = command === "check"
-        ? await checkFile(file, schema, { warn: (message) => console.error(`⚠ ${message}`) })
+        ? await checkFile(file, schema, values.json ? {} : { warn: (message) => console.error(`⚠ ${message}`) })
         : await validateFile(file, schema);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
@@ -69,7 +101,12 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (values.json) {
-    console.log(JSON.stringify(result, null, 2));
+    // schemaVersion comes first; check's warnings are reported here, not on stderr.
+    const { warnings, ...rest } = result as CheckResult;
+    const doc = command === "check"
+      ? { schemaVersion: 1, ...rest, ...(comparison ? { contractChange: comparison.contractChange } : {}), warnings }
+      : { schemaVersion: 1, ...result };
+    console.log(JSON.stringify(doc, null, 2));
   } else if (!result.ok && result.problems.length > 0) {
     console.error(`✖ ${file}: ${result.problems.length} problem(s)`);
     for (const p of result.problems) console.error(`  ${p.path || "(file)"}  ${p.message}`);
@@ -78,6 +115,8 @@ async function main(argv: string[]): Promise<number> {
   } else {
     console.log(`✔ ${file}: ${result.ruleCount} rule(s), format v0 valid`);
   }
+  if (comparison && !values.json) printContractChange(comparison);
+  // A contract change is advisory: the exit code follows the coverage result only (OD-01).
   return result.ok ? 0 : 1;
 }
 
@@ -95,6 +134,20 @@ function printCheck(file: string, result: CheckResult): void {
   }
   for (const m of result.unknownMarkers) {
     console.error(`  ${m.file}:${m.line}  marker [${m.id}] names no rule in the registry: "${m.test}"`);
+  }
+}
+
+function printContractChange({ ref, contractChange, globs }: BaseComparison): void {
+  if (!contractChange.changed) {
+    console.log(`✔ no contract change since ${ref}`);
+    return;
+  }
+  console.log(`⚑ contract-change since ${ref}: ${contractChange.reasons.length} reason(s)`);
+  const width = Math.max(...contractChange.reasons.map((r) => r.kind.length));
+  for (const r of contractChange.reasons) {
+    const glob = globs.get(r.path);
+    const detail = r.ruleId ?? (r.kind === "contract-path" && glob !== undefined ? `matches ${glob}` : "");
+    console.log(`  ${r.kind.padEnd(width)}  ${r.path}${detail ? `  ${detail}` : ""}`);
   }
 }
 

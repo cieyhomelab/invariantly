@@ -561,6 +561,79 @@ describe("check with pytest", () => {
   });
 });
 
+describe("check collects structured warnings", () => {
+  const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;
+  const run = async (files: Record<string, string>) => {
+    const messages: string[] = [];
+    const result = await checkFile(repo(["INV-01"], files), schema, { warn: (m) => messages.push(m) });
+    // The `warn` callback still receives every message, in the same order.
+    expect(messages).toEqual(result.warnings.map((w) => w.message));
+    return result;
+  };
+
+  it("returns an empty list when nothing produces a diagnostic, and works without a warn callback", async () => {
+    expect((await run({ "test_a.py": marked })).warnings).toEqual([]);
+    const result = await checkFile(repo(["INV-01"], { "test_a.py": `@pytest.mark.skipif(X, reason="x")\n${marked}` }), schema);
+    expect(result.warnings.map((w) => w.code)).toEqual(["skipif-runtime-condition"]);
+  });
+
+  it("returns an empty list for an invalid registry", async () => {
+    const result = await checkFile(repo(["INV-01", "INV-01"], { "pytest.ini": `[pytest]\npython_functions = x\n` }), schema);
+    expect(result.ok).toBe(false);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("reports skipif-runtime-condition with the test file and the def line", async () => {
+    const result = await run({ "tests/test_maybe.py": `import pytest\n@pytest.mark.skipif(X, reason="x")\n${marked}` });
+    expect(result.warnings).toEqual([
+      {
+        code: "skipif-runtime-condition",
+        message: "tests/test_maybe.py:4: test_a: coverage depends on a runtime condition (skipif)",
+        path: "tests/test_maybe.py",
+        line: 4,
+      },
+    ]);
+  });
+
+  it("reports lexical-fault with the fault line, and the column in the message", async () => {
+    const result = await run({ "tests/test_broken.py": `${marked}def test_bad():\n    x = "never closed\n` });
+    expect(result.warnings).toEqual([
+      {
+        code: "lexical-fault",
+        message: "tests/test_broken.py:4:9: unterminated string; this file supplies no coverage",
+        path: "tests/test_broken.py",
+        line: 4,
+      },
+    ]);
+  });
+
+  it("reports pytest-option-ignored for the configuration file, without a line", async () => {
+    const result = await run({ "pytest.ini": `[pytest]\npython_functions = check_*\n`, "test_a.py": marked });
+    expect(result.warnings).toEqual([
+      {
+        code: "pytest-option-ignored",
+        message: "pytest.ini: python_functions not evaluated; Python coverage may include tests pytest does not select",
+        path: "pytest.ini",
+      },
+    ]);
+    expect(result.warnings[0]).not.toHaveProperty("line");
+  });
+
+  it.each([
+    ["pytest.ini", `[pytest]\naddopts = -m "smoke and not slow"\n`],
+    ["pyproject.toml", `[tool.pytest.ini_options]\ntestpaths = ["tests"\n`],
+    ["setup.cfg", `[tool:pytest]\n  continuation\n`],
+  ])("reports pytest-config-invalid for %s, without a line", async (name, text) => {
+    const result = await run({ [name]: text, "test_a.py": marked });
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toEqual({
+      code: "pytest-config-invalid",
+      message: expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")}: .*; Python tests supply no coverage$`)),
+      path: name,
+    });
+  });
+});
+
 describe("check is read-only and offline", () => {
   const snapshot = (root: string): string[] =>
     readdirSync(root, { recursive: true, withFileTypes: true })
@@ -605,9 +678,22 @@ describe("check is read-only and offline", () => {
     expect(text).not.toMatch(/\b(import\s*\(|require\s*\(|eval\s*\(|new Function)/);
   });
 
+  it("[INV-05] git.ts and base.ts can only read: they import no write, process or code-loading API", () => {
+    expect(imports(source("git.ts")).sort()).toEqual(["node:fs/promises", "node:path", "node:zlib"]);
+    expect(imports(source("base.ts")).sort()).toEqual(["./check.js", "./git.js", "./validate.js", "node:path", "yaml"]);
+    for (const name of ["git.ts", "base.ts"]) {
+      const text = source(name);
+      expect(text, name).not.toMatch(/\b(import\s*\(|require\s*\(|eval\s*\(|new Function)/);
+      expect(text, name).not.toMatch(/\b(writeFile|appendFile|mkdir|rename|unlink|rm|rmdir|copyFile|symlink|truncate|chmod|utimes)\s*\(/);
+    }
+  });
+
   it("[INV-06] the check command imports no network, process or AI module", () => {
-    const allowed = new Set(["node:fs", "node:fs/promises", "node:path", "node:util", "yaml", "ajv/dist/2020.js", "./check.js", "./validate.js"]);
-    for (const name of ["check.ts", "index.ts", "validate.ts"]) {
+    const allowed = new Set([
+      "node:fs", "node:fs/promises", "node:path", "node:util", "node:zlib", "yaml", "ajv/dist/2020.js",
+      "./base.js", "./check.js", "./git.js", "./validate.js",
+    ]);
+    for (const name of ["base.ts", "check.ts", "git.ts", "index.ts", "validate.ts"]) {
       const text = source(name);
       for (const spec of imports(text)) expect(allowed, `${name} imports ${spec}`).toContain(spec);
       expect(text, name).not.toMatch(/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bimport\s*\(/);

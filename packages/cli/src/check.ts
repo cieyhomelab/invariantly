@@ -37,6 +37,22 @@ export interface CheckResult {
   untested: UntestedRule[];
   unknownMarkers: TestLink[];
   links: TestLink[];
+  /** Diagnostics that do not change the result, in the order they were found. */
+  warnings: Warning[];
+}
+
+/**
+ * A diagnostic that does not change `ok` or the exit code.
+ * `code` is an open enum: `pytest-config-invalid`, `pytest-option-ignored`, `lexical-fault`,
+ * `skipif-runtime-condition` today; consumers must ignore codes they do not know.
+ */
+export interface Warning {
+  code: string;
+  message: string;
+  /** File the warning concerns, relative to the registry's directory, with `/` separators. */
+  path: string;
+  /** One-based line, present only for a known source location. */
+  line?: number;
 }
 
 /** A `describe`/`it`/`test` call found in a test file. */
@@ -67,10 +83,14 @@ export interface CheckOptions {
  * Throws only when the registry, a directory or a test file cannot be read (the CLI turns that into exit 2).
  */
 export async function checkFile(file: string, schema: object, options: CheckOptions = {}): Promise<CheckResult> {
-  const warn = options.warn ?? (() => {});
+  const warnings: Warning[] = [];
+  const warn = (warning: Warning): void => {
+    warnings.push(warning);
+    options.warn?.(warning.message);
+  };
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
-  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [] };
+  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], warnings };
   if (!registry.ok) return { ...registry, ...empty };
 
   const rules = (parse(text) as { rules: { id: string }[] }).rules;
@@ -83,10 +103,14 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     pytest = await readPytestConfig(root, found.rootFiles);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    warn(`${error.message}; Python tests supply no coverage`);
+    warn({ code: "pytest-config-invalid", message: `${error.message}; Python tests supply no coverage`, path: error.file });
   }
   if (pytest && pytest.ignored.length > 0) {
-    warn(`${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`);
+    warn({
+      code: "pytest-option-ignored",
+      message: `${pytest.file}: ${pytest.ignored.join(", ")} not evaluated; Python coverage may include tests pytest does not select`,
+      path: pytest.file!,
+    });
   }
   const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
@@ -112,13 +136,20 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     }
     if (scan.fault) {
       const { line, column, message } = scan.fault;
-      warn(`${rel}:${line}:${column}: ${message}; this file supplies no coverage`);
+      warn({ code: "lexical-fault", message: `${rel}:${line}:${column}: ${message}; this file supplies no coverage`, path: rel, line });
       continue;
     }
     for (const t of scan.tests) {
       if (t.kind !== "test" || t.markers.length === 0) continue;
       if (pytest!.deselect !== undefined && t.marks.includes(pytest!.deselect)) continue;
-      if (t.conditional) warn(`${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`);
+      if (t.conditional) {
+        warn({
+          code: "skipif-runtime-condition",
+          message: `${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`,
+          path: rel,
+          line: t.line,
+        });
+      }
       for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
     }
   }
@@ -139,10 +170,11 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     untested,
     unknownMarkers,
     links: links.filter((l) => ids.has(l.id)),
+    warnings,
   };
 }
 
-interface FoundFiles {
+export interface FoundFiles {
   /** vitest/jest test files, relative to the root with `/` separators. */
   js: string[];
   /** Python files that may hold tests (no `venv`/`site-packages` segment, not `conftest.py`). */
@@ -151,6 +183,26 @@ interface FoundFiles {
   seen: Set<string>;
   /** Names of the files directly in the root. */
   rootFiles: Set<string>;
+}
+
+/** Whether discovery descends into a directory named `name`. */
+export function isTestDiscoveryDirectory(name: string): boolean {
+  return !name.startsWith(".") && !SKIP_DIRS.has(name);
+}
+
+/** Whether discovery considers this regular file as a Python test candidate. */
+export function isPythonTestCandidate(rel: string): boolean {
+  const segments = rel.split("/");
+  const name = segments.pop()!;
+  return name.endsWith(".py") && name !== "conftest.py" &&
+    segments.every((part) => isTestDiscoveryDirectory(part) && !PY_SKIP_DIRS.has(part));
+}
+
+/** True when `rel` (relative, `/` separators) is a vitest/jest test file that discovery would scan. */
+export function isJsTestPath(rel: string): boolean {
+  const parts = rel.split("/");
+  const dirs = parts.slice(0, -1);
+  return TEST_FILE.test(parts[parts.length - 1]!) && dirs.every(isTestDiscoveryDirectory);
 }
 
 /** Lists test files below `root`, skipping dependencies, build output, dot-directories and symlinks. */
@@ -162,7 +214,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
     for (const entry of entries) {
       const rel = [...segments, entry.name].join("/");
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) {
+        if (isTestDiscoveryDirectory(entry.name)) {
           found.seen.add(rel);
           await walk(join(dir, entry.name), [...segments, entry.name]);
         }
@@ -170,7 +222,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
         found.seen.add(rel);
         if (segments.length === 0) found.rootFiles.add(entry.name);
         if (TEST_FILE.test(entry.name)) found.js.push(rel);
-        else if (entry.name.endsWith(".py") && entry.name !== "conftest.py" && !segments.some((s) => PY_SKIP_DIRS.has(s))) {
+        else if (isPythonTestCandidate(rel)) {
           found.py.push(rel);
         }
       }
@@ -181,7 +233,7 @@ async function findTestFiles(root: string): Promise<FoundFiles> {
 }
 
 /** Applies `testpaths`, `norecursedirs` and `python_files` to the Python candidates. */
-function selectPythonFiles(found: FoundFiles, config: PytestConfig): string[] {
+export function selectPythonFiles(found: Pick<FoundFiles, "py" | "seen">, config: PytestConfig): string[] {
   const split = (path: string): string[] => path.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
   const roots = config.testpaths
     .map(split)
@@ -430,14 +482,14 @@ export interface LexicalFault {
 }
 
 /** Where an invariant marker is written: a decorated `def`/`class`, or a `pytestmark` line. */
-interface MarkerSite {
+export interface MarkerSite {
   ids: string[];
   line: number;
   name: string;
   active: boolean;
 }
 
-interface PytestScan {
+export interface PytestScan {
   tests: PytestTest[];
   sites: MarkerSite[];
   fault?: LexicalFault;
@@ -793,7 +845,7 @@ function skipsModule(tokens: PyToken[]): boolean {
   return false;
 }
 
-function scanPytest(source: string): PytestScan {
+export function scanPytest(source: string): PytestScan {
   const { lines, fault } = tokenizePython(source);
   const scope = (kind: PyScope["kind"], name: string, line: number, indent: number, parent?: PyScope): PyScope => ({
     kind, name, line, indent, parent, children: [], decorators: [], pytestmark: [], hasInit: false, testCaseBase: false, bases: [],
@@ -917,7 +969,7 @@ function scanPytest(source: string): PytestScan {
 // Static pytest configuration: the subset of collection settings `check`
 // honours. Files are read as text; pytest is never started.
 
-interface PytestConfig {
+export interface PytestConfig {
   /** File the settings came from, or undefined for pytest's defaults. */
   file?: string;
   testpaths: string[];
@@ -936,9 +988,18 @@ const PYTEST_DEFAULTS: PytestConfig = {
   ignored: [],
 };
 
-class ConfigError extends Error {}
+class ConfigError extends Error {
+  /** The configuration file, relative to the registry's directory; set once the file is known. */
+  file = "";
+}
 
 type Settings = Map<string, string | string[]>;
+
+/** Reads the pytest configuration that applies in `root`; throws when it cannot be used. */
+export async function readRootPytestConfig(root: string): Promise<PytestConfig> {
+  const entries = await readdir(root, { withFileTypes: true });
+  return readPytestConfig(root, new Set(entries.filter((e) => e.isFile()).map((e) => e.name)));
+}
 
 /** Reads the first applicable pytest configuration in `root`; throws ConfigError when it cannot be used. */
 async function readPytestConfig(root: string, present: Set<string>): Promise<PytestConfig> {
@@ -962,14 +1023,14 @@ async function readPytestConfig(root: string, present: Set<string>): Promise<Pyt
     try {
       settings = read(text);
     } catch (error) {
-      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      if (error instanceof ConfigError) throw Object.assign(new ConfigError(`${file}: ${error.message}`), { file });
       throw error;
     }
     if (!settings) continue;
     try {
       return { file, ...settingsToConfig(settings) };
     } catch (error) {
-      if (error instanceof ConfigError) throw new ConfigError(`${file}: ${error.message}`);
+      if (error instanceof ConfigError) throw Object.assign(new ConfigError(`${file}: ${error.message}`), { file });
       throw error;
     }
   }
