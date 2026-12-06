@@ -137,6 +137,19 @@ describe("check", () => {
     expect(result).toMatchObject({ ok: true, testFileCount: 1 });
   });
 
+  it("discovers JS test files as before, including those under venv/", async () => {
+    const file = repo(["INV-01"], {
+      "a.test.ts": `it("[INV-01] a", () => {});`,
+      "b.spec.js": `it("[INV-01] b", () => {});`,
+      "venv/c.test.ts": `it("[INV-01] c", () => {});`,
+      ".venv/d.test.ts": `it("[INV-01] d", () => {});`,
+      "test_e.py": "",
+    });
+    const result = await checkFile(file, schema);
+    expect(result.testFileCount).toBe(3);
+    expect([...new Set(result.links.map((l) => l.file))]).toEqual(["a.test.ts", "b.spec.js", "venv/c.test.ts"]);
+  });
+
   it("reports validate problems and links nothing when the registry is invalid", async () => {
     const file = repo(["INV-01", "INV-01"], { "test/a.test.ts": `it("[INV-05] x", () => {});` });
     const result = await checkFile(file, schema);
