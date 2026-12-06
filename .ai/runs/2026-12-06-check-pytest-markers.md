@@ -32,19 +32,21 @@ Issue: #14
 
 ## Progress
 
+PR: #24
+
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
 
 ### Phase 1: Python scanner
 
-- [ ] 1.1 Characterize JS discovery
-- [ ] 1.2 Python tokenizer
-- [ ] 1.3 findPytestTests
+- [x] 1.1 Characterize JS discovery — 9a71e42
+- [x] 1.2 Python tokenizer — c31b940
+- [x] 1.3 findPytestTests — c31b940
 
 ### Phase 2: Discovery, linking and docs
 
-- [ ] 2.1 Discovery and pytest configuration
-- [ ] 2.2 Behavior tests
-- [ ] 2.3 CLI test
-- [ ] 2.4 Docs
-- [ ] 2.5 Dogfood and gate
-- [ ] 2.6 Archive the Delta into capability specs
+- [x] 2.1 Discovery and pytest configuration — 9114b50
+- [x] 2.2 Behavior tests — 9114b50
+- [x] 2.3 CLI test — 9114b50
+- [x] 2.4 Docs — db17560, 9114b50
+- [x] 2.5 Dogfood and gate — 9114b50
+- [x] 2.6 Archive the Delta into capability specs — ee9278a
