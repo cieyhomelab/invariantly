@@ -42,9 +42,11 @@ describe("invariantly CLI", () => {
     expect(run().status).toBe(2);
   });
 
-  it("prints machine-readable output with --json", () => {
+  it("prints machine-readable output with --json, schemaVersion first", () => {
     const r = run("validate", write(valid), "--json");
-    expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, ruleCount: 1, problems: [] });
+    const doc = JSON.parse(r.stdout);
+    expect(doc).toEqual({ schemaVersion: 1, file: expect.stringMatching(/invariants\.yaml$/), ok: true, ruleCount: 1, problems: [] });
+    expect(Object.keys(doc)[0]).toBe("schemaVersion");
   });
 
   describe("check", () => {
@@ -98,23 +100,68 @@ describe("invariantly CLI", () => {
 
       const conditional = run("check", pytestRepo(`@pytest.mark.skipif(X, reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`), "--json");
       expect(conditional.status).toBe(0);
-      expect(JSON.parse(conditional.stdout)).toMatchObject({ ok: true, testFileCount: 1, links: [{ file: "test_orders.py", test: "test_a" }] });
-      expect(conditional.stderr).toContain("test_orders.py:3: test_a: coverage depends on a runtime condition");
+      expect(JSON.parse(conditional.stdout)).toMatchObject({
+        ok: true,
+        testFileCount: 1,
+        links: [{ file: "test_orders.py", test: "test_a" }],
+        warnings: [{ code: "skipif-runtime-condition", path: "test_orders.py", line: 3 }],
+      });
+      expect(conditional.stderr).toBe("");
+      const human = run("check", pytestRepo(`@pytest.mark.skipif(X, reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`));
+      expect(human.status).toBe(0);
+      expect(human.stderr).toContain("test_orders.py:3: test_a: coverage depends on a runtime condition");
     });
 
     it("[INV-08] prints exactly one JSON document with --json and keeps the exit code", () => {
       const file = repo(valid, `it("[INV-02] stale", () => {});`);
       const r = run("check", file, "--json");
       expect(r.status).toBe(1);
-      expect(JSON.parse(r.stdout)).toMatchObject({
+      const doc = JSON.parse(r.stdout);
+      expect(Object.keys(doc)[0]).toBe("schemaVersion");
+      expect(doc).toMatchObject({
+        schemaVersion: 1,
         ok: false,
         ruleCount: 1,
         problems: [],
         testFileCount: 1,
         untested: [{ id: "INV-01", path: "/rules/0", skipped: 0 }],
         unknownMarkers: [{ id: "INV-02", file: "a.test.ts", line: 1, test: "[INV-02] stale", active: true }],
+        warnings: [],
       });
       expect(run("check", repo(valid, `it("[INV-01] ok", () => {});`), "--json").status).toBe(0);
+    });
+
+    it("reports a skipif warning in warnings[], not on stderr, with exactly one JSON document on stdout with --json", () => {
+      const file = write(valid);
+      writeFileSync(
+        join(file, "..", "test_orders.py"),
+        `import pytest\n\n@pytest.mark.skipif(X, reason="x")\n@pytest.mark.invariant("INV-01")\ndef test_a():\n    pass\n`,
+      );
+      const r = run("check", file, "--json");
+      expect(r.status).toBe(0);
+      const doc = JSON.parse(r.stdout);
+      expect(doc).toMatchObject({ schemaVersion: 1, ok: true, links: [{ id: "INV-01", file: "test_orders.py", line: 5, active: true }] });
+      expect(doc.warnings).toEqual([
+        {
+          code: "skipif-runtime-condition",
+          message: "test_orders.py:5: test_a: coverage depends on a runtime condition (skipif)",
+          path: "test_orders.py",
+          line: 5,
+        },
+      ]);
+      expect(r.stderr).toBe("");
+
+      const human = run("check", file);
+      expect(human.status).toBe(0);
+      expect(human.stderr.trim()).toBe("⚠ test_orders.py:5: test_a: coverage depends on a runtime condition (skipif)");
+    });
+
+    it("includes schemaVersion and an empty warnings list in check --json for an invalid registry", () => {
+      const r = run("check", repo(`${valid}  - id: INV-01\n    statement: x\n    source: y\n    rationale: z\n`, ""), "--json");
+      expect(r.status).toBe(1);
+      const doc = JSON.parse(r.stdout);
+      expect(Object.keys(doc)[0]).toBe("schemaVersion");
+      expect(doc).toMatchObject({ schemaVersion: 1, ok: false, warnings: [] });
     });
   });
 
