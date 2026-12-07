@@ -39,24 +39,26 @@ Ship a composite GitHub Action (`action.yml` at the root + `action/run.mjs`) tha
 
 ## Risks
 
-- No published CLI has `--base` yet; with default inputs the Action exits `2` until the owner releases a version that has it (spec Risks, release gate).
+- Spec drift: the spec assumed no published CLI had `--base`; `@invariantly/cli@0.0.3` (npm, 2026-12-06) has it, so the Action works today when referenced by SHA. No release tag contains `action.yml` yet (latest tag `cli-v0.0.3`); tagging stays with the owner.
 - `check` scans `packages/cli/test/action.test.ts`: test names must carry no `[INV-NN]` marker (fixture data inside strings is not a test name).
 
 ## Progress
+
+PR: #43
 
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
 
 ### Phase 1: Run script and renderer
 
-- [ ] 1.1 Recorded --json fixtures
-- [ ] 1.2 Pure render() with report validation
-- [ ] 1.3 main(): install, run, summary, exit code
+- [x] 1.1 Recorded --json fixtures — 414114c
+- [x] 1.2 Pure render() with report validation — 414114c
+- [x] 1.3 main(): install, run, summary, exit code — 414114c
 
 ### Phase 2: Action definition and docs
 
-- [ ] 2.1 action.yml and static audit tests
-- [ ] 2.2 README, BACKWARD_COMPATIBILITY §7, SECURITY
+- [x] 2.1 action.yml and static audit tests — f12aa8f
+- [x] 2.2 README, BACKWARD_COMPATIBILITY §7, SECURITY — 8cd15a8, df95473
 
 ### Archive
 
-- [ ] 3.1 Archive Delta into capabilities/github-action-check.md
+- [x] 3.1 Archive Delta into capabilities/github-action-check.md — 8dcf84d
