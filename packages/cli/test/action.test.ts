@@ -8,7 +8,8 @@ import { parse } from "yaml";
 // @ts-expect-error -- plain ESM script without type declarations
 import { main, render } from "../../../action/run.mjs";
 
-// The GitHub Action (action.yml + action/run.mjs). Not a registry rule (spec A7), so no [INV-NN] markers here.
+// The GitHub Action (action.yml + action/run.mjs). Tests marked [INV-10] guard: no AI call, no secret, and
+// a job result driven only by coverage (exit 1) or setup errors (exit 2), never by a contract change.
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const script = join(root, "action", "run.mjs");
 const cliDir = fileURLToPath(new URL("../", import.meta.url));
@@ -27,7 +28,7 @@ const edit = (name: string, change: (doc: Record<string, any>) => void) => {
 };
 
 describe("action render()", () => {
-  it("passes with full coverage and no contract change", () => {
+  it("[INV-10] passes with full coverage and no contract change", () => {
     const r = show(fixture("pass-no-change.json"), 0);
     expect(r.exit).toBe(0);
     expect(r.summary).toContain("every rule has an active test");
@@ -36,7 +37,7 @@ describe("action render()", () => {
     expect(r.log).toContain("every rule has an active test");
   });
 
-  it("shows a contract change as advisory and keeps exit 0", () => {
+  it("[INV-10] shows a contract change as advisory and keeps exit 0", () => {
     const r = show(fixture("pass-contract-change.json"), 0);
     expect(r.exit).toBe(0);
     expect(r.summary).toContain("### Contract change (advisory — does not fail this job)");
@@ -50,7 +51,7 @@ describe("action render()", () => {
     expect(show(fixture("fail-untested.json"), 1).summary).toContain("- `skip-added` `test/a.test.ts` `INV-03`");
   });
 
-  it("fails naming untested rules with skipped counts and unknown markers", () => {
+  it("[INV-10] fails naming untested rules with skipped counts and unknown markers", () => {
     const r = show(fixture("fail-untested.json"), 1);
     expect(r.exit).toBe(1);
     expect(r.summary).toContain("## ❌ invariantly check: 2 problem(s)");
@@ -65,14 +66,14 @@ describe("action render()", () => {
     expect(r.summary).toContain("- `lexical-fault` `test/test_bad.py:1`");
   });
 
-  it("shows the problems of an invalid registry", () => {
+  it("[INV-10] shows the problems of an invalid registry", () => {
     const r = show(fixture("fail-invalid.json"), 1);
     expect(r.exit).toBe(1);
     expect(r.summary).toContain("### Invalid registry");
     expect(r.summary).toContain("- `(file)` YAML: Flow sequence");
   });
 
-  it("prints an unknown reason kind as-is and keeps the exit code", () => {
+  it("[INV-10] prints an unknown reason kind as-is and keeps the exit code", () => {
     const stdout = edit("pass-contract-change.json", (d) => { d.contractChange.reasons[0].kind = "future-kind"; });
     const r = show(stdout, 0);
     expect(r.exit).toBe(0);
@@ -92,7 +93,7 @@ describe("action render()", () => {
     expect(r.summary).toContain("Contract change not evaluated");
   });
 
-  it("adds the fetch-depth hint for a missing base ref and exits 2", () => {
+  it("[INV-10] adds the fetch-depth hint for a missing base ref and exits 2", () => {
     const r = show("", 2, BASE, fixture("exit2-missing-base.stderr.txt"));
     expect(r.exit).toBe(2);
     expect(r.summary).toContain("base ref not found");
@@ -130,7 +131,7 @@ describe("action render()", () => {
     ["a ruleId that is not a string", edit("pass-contract-change.json", (d) => { d.contractChange.reasons[1].ruleId = 2; }), 0, BASE],
     ["an unexpected exit status", fixture("pass-no-change.json"), 3, BASE],
   ];
-  it.each(bad)("exits 2 with 'unexpected CLI output' for %s", (_name, stdout, exit, base) => {
+  it.each(bad)("[INV-10] exits 2 with 'unexpected CLI output' for %s", (_name, stdout, exit, base) => {
     const r = show(stdout, exit, base);
     expect(r.exit).toBe(2);
     expect(r.summary).toContain("unexpected CLI output");
@@ -253,14 +254,14 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(lines.at(-1)).toBe(`::${token}::`);
   });
 
-  it("fails the job when a rule has no active test", () => {
+  it("[INV-10] fails the job when a rule has no active test", () => {
     const ws = workspace(false);
     const r = runAction(ws, { INV_BASE: git(ws, "rev-parse", "HEAD") });
     expect(r.status).toBe(1);
     expect(r.summary).toContain("`INV-01` no active test");
   });
 
-  it("exits 2 with 'could not install' when the install fails", () => {
+  it("[INV-10] exits 2 with 'could not install' when the install fails", () => {
     const r = runAction(workspace(), { INV_BASE: BASE, FAKE_NPM_FAIL: "1" });
     expect(r.status).toBe(2);
     expect(r.stdout).toContain(`could not install @invariantly/cli@${version}`);
@@ -268,7 +269,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.summary).toContain("could not install");
   });
 
-  it("exits 2 with the fetch-depth hint for a base commit missing from the checkout", () => {
+  it("[INV-10] exits 2 with the fetch-depth hint for a base commit missing from the checkout", () => {
     const r = runAction(workspace(), { INV_BASE: BASE });
     expect(r.status).toBe(2);
     expect(r.stdout).toContain("base ref not found");
@@ -276,7 +277,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.summary).toContain("set `fetch-depth: 0` on the `actions/checkout` step");
   });
 
-  it("exits 2 when a pull_request event has no base SHA, before installing", () => {
+  it("[INV-10] exits 2 when a pull_request event has no base SHA, before installing", () => {
     const r = runAction(workspace(), { INV_BASE: "" });
     expect(r.status).toBe(2);
     expect(r.stdout).toContain("no base commit");
@@ -302,7 +303,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.stdout).toContain("every rule has an active test");
   });
 
-  it("exits 2 when the summary cannot be appended", () => {
+  it("[INV-10] exits 2 when the summary cannot be appended", () => {
     const dir = mkdtempSync(join(tmpdir(), "invariantly-summary-"));
     const r = runAction(workspace(), { INV_EVENT: "push", GITHUB_STEP_SUMMARY: dir });
     expect(r.status).toBe(2);
@@ -310,7 +311,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.stderr).toContain("cannot write the job summary");
   });
 
-  it("exits 2 when the CLI is terminated by a signal", () => {
+  it("[INV-10] exits 2 when the CLI is terminated by a signal", () => {
     const fake = mkdtempSync(join(tmpdir(), "invariantly-cli-"));
     mkdirSync(join(fake, "dist"));
     writeFileSync(join(fake, "dist", "index.js"), "process.kill(process.pid, 'SIGKILL');\n");
@@ -323,7 +324,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
   describe("in process", () => {
     afterEach(() => vi.restoreAllMocks());
 
-    it("exits 2 when the CLI cannot be launched", () => {
+    it("[INV-10] exits 2 when the CLI cannot be launched", () => {
       const npm = fakeNpm();
       const temp = mkdtempSync(join(tmpdir(), "invariantly-runner-"));
       const summary = join(temp, "summary.md");
@@ -353,7 +354,7 @@ describe("action.yml static audit", () => {
   };
   const source = readFileSync(script, "utf8");
 
-  it("references no secret or token", () => {
+  it("[INV-10] references no secret or token", () => {
     for (const body of [text, source]) {
       expect(body).not.toMatch(/secrets\./);
       expect(body).not.toMatch(/github\.token/);
@@ -361,7 +362,7 @@ describe("action.yml static audit", () => {
     }
   });
 
-  it("installs no agent CLI", () => {
+  it("[INV-10] installs no agent CLI", () => {
     for (const body of [text, source]) {
       expect(body).not.toMatch(/claude|codex|gemini|@anthropic-ai|openai/i);
     }
@@ -386,7 +387,7 @@ describe("action.yml static audit", () => {
     });
   });
 
-  it("gives setup-node no token", () => {
+  it("[INV-10] gives setup-node no token", () => {
     const setup = action.runs.steps.find((s) => s.uses?.startsWith("actions/setup-node@")) as { with?: Record<string, unknown> } | undefined;
     expect(setup?.with?.token).toBe("");
   });
@@ -397,7 +398,7 @@ describe("action.yml static audit", () => {
     }
   });
 
-  it("run.mjs imports only Node built-ins without network or AI modules", () => {
+  it("[INV-10] run.mjs imports only Node built-ins without network or AI modules", () => {
     const imports = [...source.matchAll(/^import\s[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
     expect(imports.length).toBeGreaterThan(0);
     for (const name of imports) expect(["node:fs", "node:path", "node:process", "node:os", "node:child_process"]).toContain(name);
