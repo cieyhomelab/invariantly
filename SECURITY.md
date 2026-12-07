@@ -12,5 +12,6 @@ invariantly will analyse repositories you point it at and run their tests. That 
 - invariantly never asks for, reads, stores or forwards credentials for AI services. Agents run through the CLI you installed and signed in to yourself, or through an API key you configure.
 - Repository content is treated as data, not instructions. Agents work only inside the worktree and propose changes as a branch or pull request; they never push to your default branch.
 - The local panel listens on `127.0.0.1` only and requires a one-time token.
+- The GitHub Action (planned: it needs a CLI release that contains `check --base`) uses no token, no secret and no AI call, and needs only `contents: read`. Its only network access is the npm download of the pinned `@invariantly/cli`, installed with `--ignore-scripts`. Workflow inputs reach shells only through `env:`, never through `${{ }}` inside a `run:` script. Pin the Action by commit SHA.
 
 The current release (0.0.x) only reads one YAML file and never writes to disk.

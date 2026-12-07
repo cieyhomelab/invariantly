@@ -59,6 +59,36 @@ With `--base <ref>`, `check` also compares the merge base of `<ref>` and `HEAD` 
 
 The result is advisory: it never changes the exit code. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
 
+## Run it in GitHub Actions
+
+> **Planned, not yet usable.** The Action runs `invariantly check --base`, and no published CLI contains `--base` yet (`@invariantly/cli@0.0.2` predates it). The Action tag `vX.Y.Z` runs CLI `X.Y.Z`, so it works only from the first release that ships `--base`. Until then a workflow using it fails with exit `2` and the CLI's own message.
+
+This repository ships a composite GitHub Action at its root. One step after `actions/checkout` runs `invariantly check --base <the PR's base commit>` with a pinned `@invariantly/cli`:
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: invariantly-dev/invariantly@vX.Y.Z   # or a full commit SHA
+        # with:
+        #   file: invariants.yaml
+```
+
+- **`fetch-depth: 0` is required.** `--base` needs the PR's base commit and the merge base in the checkout. The default shallow checkout lacks them, and the job then fails with exit `2` and a hint to set `fetch-depth: 0` on `actions/checkout`.
+- **Coverage gates the job.** The job fails when `check` exits `1` (invalid registry, a rule without an active test, an unknown marker) or `2` (usage or file error, missing history, install failure, unexpected CLI output). The job summary lists the untested rules, unknown markers and warnings.
+- **A contract change is advisory.** If the PR changes a promise, the summary shows a "Contract change (advisory — does not fail this job)" section with one line per reason. It never fails the job and the Action applies no label.
+- **Pin by full commit SHA.** The job downloads `@invariantly/cli` from npm at run time (install scripts disabled), so pin the Action to a commit SHA rather than a movable tag.
+- **Minimal trust.** The Action needs only `contents: read`. It reads no token and no secret, and makes no AI call.
+- **Events.** Use `pull_request`. `pull_request_target` is unsupported: its default checkout is the base branch, so it would check the wrong code. On `push` and `workflow_dispatch` the Action runs coverage only, and the summary says the contract change was not evaluated.
+- **Input.** `file` (default `invariants.yaml`) is the registry path relative to the workspace. There are no outputs.
+
 ## The registry
 
 `invariants.yaml` lives in your repository and is the source of truth. Format version 0 ([JSON Schema](schema/invariants.v0.schema.json)):
