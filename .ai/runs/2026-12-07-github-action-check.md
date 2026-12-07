@@ -68,4 +68,5 @@ PR: #43
 - [x] 4.1 INV-10 and contract paths for the Action — b609ed4
 - [x] 4.2 Release tag policy and SHA pinning in docs — 4d6050a
 - [x] 4.3 Spec corrected: CLI 0.0.3 ships --base — 26b1f40
-- [x] 4.4 Follow-up issue for npm-shrinkwrap.json and QA plan on the PR
+- [x] 4.4 Follow-up issue for npm-shrinkwrap.json and QA plan on the PR — #44
+- [x] 4.5 Delta review fixes: INV-10 guards and env scrubbing — fd34b74
