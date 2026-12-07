@@ -87,14 +87,14 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 
 ### 7. GitHub Action
 
-File: `action.yml` at the repository root (with `action/run.mjs`), referenced as `invariantly-dev/invariantly@vX.Y.Z`.
+File: `action.yml` at the repository root (with `action/run.mjs`), referenced as `invariantly-dev/invariantly@<release tag or commit SHA>`.
 
 - **Input:** `file` (default `invariants.yaml`), the registry path relative to the workspace. There are no outputs.
-- **Job result:** CLI exit `0` passes the job; exit `1` and exit `2` fail it. A setup or reporting error (failed install, missing PR base commit, "unexpected CLI output") is exit `2`.
+- **Job result:** CLI exit `0` passes the job; exit `1` and exit `2` fail it. A setup or reporting error (failed install, missing PR base commit, `pull_request_target`, "unexpected CLI output") is exit `2`.
 - **Advisory rule:** a contract change never changes the job result and never applies a label.
 - **Permissions:** `contents: read` only; no token and no secret.
 - **Renderer:** reads `check --json` with `schemaVersion` `1` and ignores unknown fields, unknown `contractChange.reasons[].kind` values and unknown `warnings[].code` values (§3).
-- **Version:** the tag `vX.Y.Z` runs `@invariantly/cli@X.Y.Z`; the tag is the only public version selector.
+- **Version:** the Action runs the exact `@invariantly/cli` version in its own `packages/cli/package.json`, so a release tag runs the CLI released with it; the Action reference (tag or SHA) is the only public version selector.
 - **Breaking:** renaming or removing `file`, changing the job-result mapping, letting a contract change fail the job, or requiring more permissions.
 - **Compatible:** changing the default of `file`, adding optional inputs or outputs, changing the summary wording.
 - **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, README updated in the same PR.

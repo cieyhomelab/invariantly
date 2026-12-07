@@ -61,7 +61,7 @@ The result is advisory: it never changes the exit code. `--base` compares commit
 
 ## Run it in GitHub Actions
 
-> **Planned, not yet usable.** The Action runs `invariantly check --base`, and no published CLI contains `--base` yet (`@invariantly/cli@0.0.2` predates it). The Action tag `vX.Y.Z` runs CLI `X.Y.Z`, so it works only from the first release that ships `--base`. Until then a workflow using it fails with exit `2` and the CLI's own message.
+> **Not in a release yet.** `action.yml` lands on `main` after the latest release tag (`cli-v0.0.3`), so no tag of this repository contains the Action yet; reference it by a commit SHA on `main` until the next release. The Action runs the CLI version in its own `packages/cli/package.json` (today `@invariantly/cli@0.0.3`, which has `--base`), so each release tag runs the CLI it shipped with.
 
 This repository ships a composite GitHub Action at its root. One step after `actions/checkout` runs `invariantly check --base <the PR's base commit>` with a pinned `@invariantly/cli`:
 
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: invariantly-dev/invariantly@vX.Y.Z   # or a full commit SHA
+      - uses: invariantly-dev/invariantly@<full commit SHA>   # or a release tag that contains action.yml
         # with:
         #   file: invariants.yaml
 ```
@@ -86,7 +86,7 @@ jobs:
 - **A contract change is advisory.** If the PR changes a promise, the summary shows a "Contract change (advisory — does not fail this job)" section with one line per reason. It never fails the job and the Action applies no label.
 - **Pin by full commit SHA.** The job downloads `@invariantly/cli` from npm at run time (install scripts disabled), so pin the Action to a commit SHA rather than a movable tag.
 - **Minimal trust.** The Action needs only `contents: read`. It reads no token and no secret, and makes no AI call.
-- **Events.** Use `pull_request`. `pull_request_target` is unsupported: its default checkout is the base branch, so it would check the wrong code. On `push` and `workflow_dispatch` the Action runs coverage only, and the summary says the contract change was not evaluated.
+- **Events.** Use `pull_request`. `pull_request_target` is unsupported and exits `2`: its default checkout is the base branch, so it would check the wrong code. On `push` and `workflow_dispatch` the Action runs coverage only, and the summary says the contract change was not evaluated.
 - **Input.** `file` (default `invariants.yaml`) is the registry path relative to the workspace. There are no outputs.
 
 ## The registry
