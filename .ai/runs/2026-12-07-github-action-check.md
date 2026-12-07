@@ -56,7 +56,7 @@ PR: #43
 
 ### Phase 2: Action definition and docs
 
-- [x] 2.1 action.yml and static audit tests — f12aa8f
+- [x] 2.1 action.yml and static audit tests — f12aa8f, e3e6ea1 (review fixes)
 - [x] 2.2 README, BACKWARD_COMPATIBILITY §7, SECURITY — 8cd15a8, df95473
 
 ### Archive
