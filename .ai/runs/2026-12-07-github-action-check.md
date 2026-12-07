@@ -62,3 +62,10 @@ PR: #43
 ### Archive
 
 - [x] 3.1 Archive Delta into capabilities/github-action-check.md — 8dcf84d
+
+### Phase 4: Owner decisions on PR #43 (2026-12-07)
+
+- [x] 4.1 INV-10 and contract paths for the Action — b609ed4
+- [x] 4.2 Release tag policy and SHA pinning in docs — 4d6050a
+- [x] 4.3 Spec corrected: CLI 0.0.3 ships --base — 26b1f40
+- [x] 4.4 Follow-up issue for npm-shrinkwrap.json and QA plan on the PR
