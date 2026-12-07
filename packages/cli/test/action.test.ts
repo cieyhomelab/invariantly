@@ -159,6 +159,7 @@ describe("action run.mjs end to end", () => {
       npm,
       `#!/bin/sh
 printf '%s\\n' "$@" > "$FAKE_NPM_LOG"
+env > "$FAKE_NPM_LOG.env"
 if [ -n "$FAKE_NPM_FAIL" ]; then echo "npm ERR! 404 Not Found - @invariantly/cli" >&2; exit 1; fi
 prefix=""; prev=""
 for a in "$@"; do [ "$prev" = "--prefix" ] && prefix="$a"; prev="$a"; done
@@ -215,7 +216,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     for (const key of Object.keys(full)) if (full[key] === undefined) delete full[key];
     const r = spawnSync(process.execPath, [entry ?? script], { cwd, env: full as NodeJS.ProcessEnv, encoding: "utf8" });
     const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read(summary), npmArgs: read(npm.log).split("\n") };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read(summary), npmArgs: read(npm.log).split("\n"), npmEnv: read(`${npm.log}.env`) };
   };
 
   it("installs the Action's own CLI version with --ignore-scripts, not the caller's", () => {
@@ -239,7 +240,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.summary).toContain("`INV-01` no active test");
   });
 
-  it("refuses a file input that looks like a flag", () => {
+  it("[INV-10] refuses a file input that looks like a flag", () => {
     const r = runAction(workspace(), { INV_EVENT: "push", INV_FILE: "--help" });
     expect(r.status).toBe(2);
     expect(r.summary).toContain("invalid file input");
@@ -252,6 +253,33 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     const token = lines[0].replace("::stop-commands::", "");
     expect(lines[0]).toMatch(/^::stop-commands::invariantly-/);
     expect(lines.at(-1)).toBe(`::${token}::`);
+  });
+
+  it("[INV-10] passes the job when the pull request changes a contract", () => {
+    const ws = workspace();
+    const base = git(ws, "rev-parse", "HEAD");
+    writeFileSync(join(ws, "invariants.yaml"), readFileSync(join(ws, "invariants.yaml"), "utf8").replace("statement: A.", "statement: A, reworded."));
+    git(ws, "commit", "-qam", "reword INV-01");
+    const r = runAction(ws, { INV_BASE: base });
+    expect(r.status).toBe(0);
+    expect(r.summary).toContain("### Contract change (advisory — does not fail this job)");
+    expect(r.summary).toContain("- `registry` `invariants.yaml` `INV-01`");
+  });
+
+  it("[INV-10] passes no credential-looking variable to npm or the CLI", () => {
+    const r = runAction(workspace(), {
+      INV_EVENT: "push",
+      NODE_AUTH_TOKEN: "x1",
+      GITHUB_TOKEN: "x2",
+      NPM_CONFIG__AUTH: "x3",
+      MY_SECRET: "x4",
+      ACTIONS_ID_TOKEN_REQUEST_URL: "x5",
+    });
+    expect(r.status).toBe(0);
+    expect(r.npmEnv).toContain("FAKE_CLI=");
+    for (const name of ["NODE_AUTH_TOKEN", "GITHUB_TOKEN", "NPM_CONFIG__AUTH", "MY_SECRET", "ACTIONS_ID_TOKEN_REQUEST_URL"]) {
+      expect(r.npmEnv).not.toContain(`${name}=`);
+    }
   });
 
   it("[INV-10] fails the job when a rule has no active test", () => {
@@ -285,7 +313,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.npmArgs).toEqual([""]);
   });
 
-  it("refuses pull_request_target", () => {
+  it("[INV-10] refuses pull_request_target", () => {
     const r = runAction(workspace(), { INV_EVENT: "pull_request_target", INV_BASE: BASE });
     expect(r.status).toBe(2);
     expect(r.summary).toContain("pull\\_request\\_target is not supported");
@@ -356,7 +384,7 @@ describe("action.yml static audit", () => {
 
   it("[INV-10] references no secret or token", () => {
     for (const body of [text, source]) {
-      expect(body).not.toMatch(/secrets\./);
+      expect(body).not.toMatch(/\bsecrets\b/);
       expect(body).not.toMatch(/github\.token/);
       expect(body).not.toMatch(/GITHUB_TOKEN/);
     }
@@ -366,6 +394,24 @@ describe("action.yml static audit", () => {
     for (const body of [text, source]) {
       expect(body).not.toMatch(/claude|codex|gemini|@anthropic-ai|openai/i);
     }
+  });
+
+  it("[INV-10] runs only the Node check, setup-node and run.mjs", () => {
+    const steps = action.runs.steps as Array<{ run?: string; uses?: string }>;
+    expect(steps).toHaveLength(3);
+    expect(steps.filter((s) => s.uses !== undefined).map((s) => s.uses)).toEqual([expect.stringMatching(/^actions\/setup-node@[0-9a-f]{40}$/)]);
+    const runs = steps.filter((s) => s.run !== undefined).map((s) => s.run as string);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toContain("process.versions.node");
+    expect(runs[0]).not.toMatch(/\b(curl|wget|npm|npx|pip|apt|brew)\b/);
+    expect(runs[1].trim()).toBe('node "$GITHUB_ACTION_PATH/action/run.mjs"');
+  });
+
+  it("[INV-10] run.mjs starts only npm and node, and never calls fetch", () => {
+    expect(source).not.toMatch(/\bfetch\s*\(/);
+    expect(source).not.toMatch(/\b(exec|execSync|execFile|execFileSync|spawn|fork)\s*\(/);
+    const targets = [...source.matchAll(/spawnSync\(\s*([^,]+),/g)].map((m) => m[1].trim());
+    expect(targets).toEqual(['["npm"', '"npm"', "node"]);
   });
 
   it("is a composite action whose only input is file", () => {

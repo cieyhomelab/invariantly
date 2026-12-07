@@ -180,6 +180,12 @@ function fence(text) {
   return `${ticks}text\n${text}\n${ticks}`;
 }
 
+/** Credential-looking variables from the caller's job never reach npm or the CLI (INV-10). */
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|_AUTH|AUTH_/i;
+export function childEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !SECRET_NAME.test(name)));
+}
+
 /** Runs the Action: env in, summary + log out, exit code returned. `node` exists for tests. */
 export function main(env = process.env, { node = process.execPath } = {}) {
   let version = "";
@@ -208,11 +214,12 @@ export function main(env = process.env, { node = process.execPath } = {}) {
 
   const prefix = join(env.RUNNER_TEMP || tmpdir(), "invariantly");
   const spec = `${PACKAGE}@${version}`;
+  const child = childEnv(env);
   const npmArgs = ["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", prefix, spec];
   // npm is npm.cmd on Windows, which needs a shell: pass one quoted command line there.
   const install = process.platform === "win32"
-    ? spawnSync(["npm", ...npmArgs].map((a) => `"${a}"`).join(" "), { encoding: "utf8", env, shell: true, maxBuffer: 64 * 1024 * 1024 })
-    : spawnSync("npm", npmArgs, { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
+    ? spawnSync(["npm", ...npmArgs].map((a) => `"${a}"`).join(" "), { encoding: "utf8", env: child, shell: true, maxBuffer: 64 * 1024 * 1024 })
+    : spawnSync("npm", npmArgs, { encoding: "utf8", env: child, maxBuffer: 64 * 1024 * 1024 });
   if (install.error || install.status !== 0) {
     const detail = install.error ? install.error.message : `${install.stderr ?? ""}${install.stdout ?? ""}`.trim() || `npm exited with status ${install.status ?? install.signal}`;
     return finish(diagnostic(`could not install ${spec}`, detail, version), env);
@@ -220,7 +227,7 @@ export function main(env = process.env, { node = process.execPath } = {}) {
 
   const bin = join(prefix, "node_modules", "@invariantly", "cli", "dist", "index.js");
   const args = [bin, "check", file, "--json", ...(base === undefined ? [] : ["--base", base])];
-  const cli = spawnSync(node, args, { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
+  const cli = spawnSync(node, args, { encoding: "utf8", env: child, maxBuffer: 64 * 1024 * 1024 });
   if (cli.error) return finish(diagnostic("could not run the CLI", cli.error.message, version), env);
   if (cli.signal) return finish(diagnostic(`the CLI was terminated by ${cli.signal}`, (cli.stderr ?? "").trim(), version), env);
 
