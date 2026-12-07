@@ -16,6 +16,8 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the check Action's --base needs the PR base and the merge base
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -27,3 +29,9 @@ jobs:
         run: pnpm run validate
       - name: Check every rule has an active test
         run: pnpm run check
+      # Dogfooding: this repository's own Action, from the PR's checkout. No token, no secret, no AI.
+      # It installs its own pinned CLI, so it also runs (and writes its job summary) when an
+      # earlier step failed, e.g. `pnpm run check` after a PR drops a rule's only test.
+      - name: invariantly check Action (this repo, uses ./)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.node == 24 }}
+        uses: ./
