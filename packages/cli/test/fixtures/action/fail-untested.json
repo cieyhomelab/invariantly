@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "file": "invariants.yaml",
+  "ok": false,
+  "ruleCount": 3,
+  "problems": [],
+  "testFileCount": 2,
+  "untested": [
+    {
+      "id": "INV-03",
+      "path": "/rules/2",
+      "skipped": 1
+    }
+  ],
+  "unknownMarkers": [
+    {
+      "id": "INV-99",
+      "file": "test/a.test.ts",
+      "line": 4,
+      "test": "[INV-99] stray",
+      "active": true
+    }
+  ],
+  "links": [
+    {
+      "id": "INV-01",
+      "file": "test/a.test.ts",
+      "line": 1,
+      "test": "[INV-01] a",
+      "active": true
+    },
+    {
+      "id": "INV-02",
+      "file": "test/a.test.ts",
+      "line": 2,
+      "test": "[INV-02] b",
+      "active": true
+    },
+    {
+      "id": "INV-03",
+      "file": "test/a.test.ts",
+      "line": 3,
+      "test": "[INV-03] c2",
+      "active": false
+    }
+  ],
+  "contractChange": {
+    "changed": true,
+    "reasons": [
+      {
+        "kind": "contract-path",
+        "path": "src/contract/api.ts"
+      },
+      {
+        "kind": "registry",
+        "path": "invariants.yaml",
+        "ruleId": "INV-02"
+      },
+      {
+        "kind": "skip-added",
+        "path": "test/a.test.ts",
+        "ruleId": "INV-03"
+      }
+    ]
+  },
+  "warnings": [
+    {
+      "code": "lexical-fault",
+      "message": "test/test_bad.py:1:11: '(' was never closed; this file supplies no coverage",
+      "path": "test/test_bad.py",
+      "line": 1
+    }
+  ]
+}

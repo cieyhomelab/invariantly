@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "file": "invariants.yaml",
+  "ok": true,
+  "ruleCount": 3,
+  "problems": [],
+  "testFileCount": 1,
+  "untested": [],
+  "unknownMarkers": [],
+  "links": [
+    {
+      "id": "INV-01",
+      "file": "test/a.test.ts",
+      "line": 1,
+      "test": "[INV-01] a",
+      "active": true
+    },
+    {
+      "id": "INV-02",
+      "file": "test/a.test.ts",
+      "line": 2,
+      "test": "[INV-02] b",
+      "active": true
+    },
+    {
+      "id": "INV-03",
+      "file": "test/a.test.ts",
+      "line": 3,
+      "test": "[INV-03] c",
+      "active": true
+    },
+    {
+      "id": "INV-03",
+      "file": "test/a.test.ts",
+      "line": 4,
+      "test": "[INV-03] c2",
+      "active": false
+    }
+  ],
+  "contractChange": {
+    "changed": true,
+    "reasons": [
+      {
+        "kind": "contract-path",
+        "path": "src/contract/api.ts"
+      },
+      {
+        "kind": "registry",
+        "path": "invariants.yaml",
+        "ruleId": "INV-02"
+      }
+    ]
+  },
+  "warnings": []
+}

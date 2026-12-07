@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// The GitHub Action's runner: install the pinned @invariantly/cli, run `check --json`,
+// write the job summary and exit with the CLI's code. Node built-ins only; no network
+// access of its own (npm does the one download), no token, no secret, no AI.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import process from "node:process";
+
+const PACKAGE = "@invariantly/cli";
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const FETCH_HINT = "Fetch full history: set `fetch-depth: 0` on the `actions/checkout` step.";
+
+/**
+ * Turns one CLI run into a job summary (Markdown), a short log and the Action's exit code.
+ * Pure: reads nothing, writes nothing.
+ * @param {{ stdout: string, stderr: string, exit: number | null, base?: string, version: string }} run
+ * @returns {{ summary: string, log: string, exit: number }}
+ */
+export function render({ stdout, stderr, exit, base, version }) {
+  const footer = `\n---\n<sub>${esc(PACKAGE)}@${esc(version)}</sub>\n`;
+  if (exit === 2) {
+    const message = (stderr ?? "").trim() || "(no message)";
+    const hint = /^base ref not found/.test(message) || message.includes("merge base not found");
+    return {
+      summary: `## ⛔ invariantly check could not run\n\n${fence(message)}\n${hint ? `\n${FETCH_HINT}\n` : ""}${footer}`,
+      log: `⛔ invariantly check could not run (exit 2)\n${message}${hint ? `\n${FETCH_HINT}` : ""}`,
+      exit: 2,
+    };
+  }
+  if (exit !== 0 && exit !== 1) {
+    return unexpected(`the CLI exited with status ${exit}`, stderr, version);
+  }
+  let report;
+  try {
+    report = JSON.parse(stdout);
+  } catch {
+    return unexpected(stdout.trim() === "" ? "empty output" : "output is not JSON", stderr, version);
+  }
+  const fault = invalidReport(report, exit, base !== undefined);
+  if (fault) return unexpected(fault, stderr, version);
+
+  const lines = [];
+  const log = [];
+  const rules = `${report.ruleCount} rule(s) in ${code(report.file)}`;
+  if (report.ok) {
+    lines.push("## ✅ invariantly check: every rule has an active test", "", rules);
+    log.push(`✅ every rule has an active test (${report.ruleCount} rule(s) in ${report.file})`);
+  } else {
+    const count = report.problems.length + report.untested.length + report.unknownMarkers.length;
+    lines.push(`## ❌ invariantly check: ${count} problem(s)`, "", rules);
+    log.push(`❌ ${report.file}: ${count} problem(s)`);
+    if (report.problems.length > 0) {
+      lines.push("", "### Invalid registry", "");
+      for (const p of report.problems) {
+        lines.push(`- ${code(p.path || "(file)")} ${esc(p.message)}`);
+        log.push(`  ${p.path || "(file)"}  ${oneLine(p.message)}`);
+      }
+    }
+    if (report.untested.length > 0) {
+      lines.push("", "### Rules without an active test", "");
+      for (const r of report.untested) {
+        const skipped = r.skipped > 0 ? ` (${r.skipped} skipped or todo)` : "";
+        lines.push(`- ${code(r.id)} no active test${skipped}`);
+        log.push(`  ${oneLine(r.id)}  no active test${skipped}`);
+      }
+    }
+    if (report.unknownMarkers.length > 0) {
+      lines.push("", "### Markers naming no rule", "");
+      for (const m of report.unknownMarkers) {
+        lines.push(`- ${code(`${m.file}:${m.line}`)} ${code(`[${m.id}]`)}`);
+        log.push(`  ${oneLine(`${m.file}:${m.line}`)}  [${oneLine(m.id)}] names no rule`);
+      }
+    }
+  }
+
+  lines.push("");
+  if (base === undefined) {
+    lines.push("Contract change not evaluated (not a pull request event).");
+    log.push("Contract change not evaluated (not a pull request event).");
+  } else if (!report.contractChange.changed) {
+    lines.push(`No contract change since ${code(base)}.`);
+    log.push(`No contract change since ${base}.`);
+  } else {
+    const reasons = report.contractChange.reasons;
+    lines.push("### Contract change (advisory — does not fail this job)", "");
+    log.push(`⚑ Contract change (advisory — does not fail this job): ${reasons.length} reason(s)`);
+    for (const r of reasons) {
+      const rule = r.ruleId === undefined ? "" : ` ${code(r.ruleId)}`;
+      lines.push(`- ${code(r.kind)} ${code(r.path)}${rule}`);
+      log.push(`  ${oneLine(r.kind)}  ${oneLine(r.path)}${r.ruleId === undefined ? "" : `  ${oneLine(r.ruleId)}`}`);
+    }
+  }
+
+  if (report.warnings.length > 0) {
+    lines.push("", `<details><summary>Warnings (${report.warnings.length})</summary>`, "");
+    for (const w of report.warnings) {
+      const where = w.line === undefined ? w.path : `${w.path}:${w.line}`;
+      lines.push(`- ${code(w.code)} ${code(where)} ${esc(w.message)}`);
+      log.push(`  ⚠ ${oneLine(w.code)}  ${oneLine(where)}  ${oneLine(w.message)}`);
+    }
+    lines.push("", "</details>");
+  }
+
+  return { summary: `${lines.join("\n")}\n${footer}`, log: log.join("\n"), exit };
+}
+
+/** A diagnostic for a failure outside the CLI: always exit 2. */
+export function diagnostic(title, detail, version) {
+  const footer = version ? `\n---\n<sub>${esc(PACKAGE)}@${esc(version)}</sub>\n` : "";
+  const body = detail ? `\n\n${fence(detail)}\n` : "\n";
+  return {
+    summary: `## ⛔ invariantly check: ${esc(title)}${body}${footer}`,
+    log: `⛔ invariantly check: ${title}${detail ? `\n${detail}` : ""}`,
+    exit: 2,
+  };
+}
+
+function unexpected(reason, stderr, version) {
+  const detail = [reason, (stderr ?? "").trim()].filter(Boolean).join("\n");
+  return diagnostic("unexpected CLI output", detail, version);
+}
+
+/** Returns why the report cannot be rendered, or "" when it can. Unknown fields are ignored. */
+export function invalidReport(report, exit, withBase) {
+  if (!isObject(report)) return "the report is not a JSON object";
+  if (report.schemaVersion !== 1) return `unsupported schemaVersion ${JSON.stringify(report.schemaVersion)}`;
+  if (typeof report.ok !== "boolean") return "ok is not a boolean";
+  if (report.ok !== (exit === 0)) return `ok is ${report.ok} but the CLI exited with status ${exit}`;
+  if (typeof report.file !== "string") return "file is not a string";
+  if (!Number.isInteger(report.ruleCount) || report.ruleCount < 0) return "ruleCount is not a count";
+  const lists = {
+    problems: (p) => isObject(p) && typeof p.path === "string" && typeof p.message === "string",
+    untested: (r) => isObject(r) && typeof r.id === "string" && Number.isInteger(r.skipped) && r.skipped >= 0,
+    unknownMarkers: (m) => isObject(m) && typeof m.id === "string" && typeof m.file === "string" && Number.isInteger(m.line),
+    warnings: (w) =>
+      isObject(w) && typeof w.code === "string" && typeof w.message === "string" && typeof w.path === "string" &&
+      (w.line === undefined || Number.isInteger(w.line)),
+  };
+  for (const [name, valid] of Object.entries(lists)) {
+    if (!Array.isArray(report[name])) return `${name} is not an array`;
+    const index = report[name].findIndex((entry) => !valid(entry));
+    if (index >= 0) return `${name}[${index}] is malformed`;
+  }
+  if (withBase) {
+    const change = report.contractChange;
+    if (!isObject(change)) return "contractChange is missing";
+    if (typeof change.changed !== "boolean" || !Array.isArray(change.reasons)) return "contractChange is malformed";
+    if (change.changed !== change.reasons.length > 0) return "contractChange.changed disagrees with its reasons";
+    const index = change.reasons.findIndex(
+      (r) => !isObject(r) || typeof r.kind !== "string" || typeof r.path !== "string" || (r.ruleId !== undefined && typeof r.ruleId !== "string"),
+    );
+    if (index >= 0) return `contractChange.reasons[${index}] is malformed`;
+  }
+  return "";
+}
+
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const oneLine = (text) => String(text).replace(/[\r\n]+/g, " ");
+
+/** Text from the repository, made inert in Markdown and HTML. */
+function esc(text) {
+  return oneLine(text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/([\\`*_[\]#|~!])/g, "\\$1");
+}
+
+/** An inline code span that survives backticks in its content. */
+function code(text) {
+  const value = oneLine(text);
+  const longest = Math.max(0, ...(value.match(/`+/g) ?? []).map((run) => run.length));
+  const ticks = "`".repeat(longest + 1);
+  const pad = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${ticks}${pad}${value}${pad}${ticks}`;
+}
+
+/** A fenced block that survives fences in its content. */
+function fence(text) {
+  const longest = Math.max(2, ...(text.match(/`{3,}/g) ?? []).map((run) => run.length));
+  const ticks = "`".repeat(longest + 1);
+  return `${ticks}text\n${text}\n${ticks}`;
+}
+
+/** Runs the Action: env in, summary + log out, exit code returned. `node` exists for tests. */
+export function main(env = process.env, { node = process.execPath } = {}) {
+  let version = "";
+  try {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "..", "packages", "cli", "package.json"), "utf8"));
+    version = String(manifest.version ?? "");
+  } catch (error) {
+    return finish(diagnostic("cannot read the Action's CLI version", error.message), env);
+  }
+  if (!VERSION.test(version)) return finish(diagnostic("the Action's CLI version is not a version", version), env);
+
+  const file = env.INV_FILE || "invariants.yaml";
+  if (file.startsWith("-")) return finish(diagnostic("invalid file input", `file must not start with "-": ${file}`, version), env);
+
+  const event = env.INV_EVENT || env.GITHUB_EVENT_NAME || "";
+  if (event === "pull_request_target") {
+    return finish(diagnostic("pull_request_target is not supported", "Run the Action on pull_request: pull_request_target checks out the base branch, not the pull request.", version), env);
+  }
+  let base;
+  if (event === "pull_request") {
+    base = env.INV_BASE || "";
+    if (base === "") {
+      return finish(diagnostic("the pull_request event carries no base commit", "github.event.pull_request.base.sha is empty, so the contract change cannot be evaluated.", version), env);
+    }
+  }
+
+  const prefix = join(env.RUNNER_TEMP || tmpdir(), "invariantly");
+  const spec = `${PACKAGE}@${version}`;
+  const install = spawnSync("npm", ["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", prefix, spec], {
+    encoding: "utf8",
+    env,
+    shell: process.platform === "win32",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (install.error || install.status !== 0) {
+    const detail = install.error ? install.error.message : `${install.stderr ?? ""}${install.stdout ?? ""}`.trim() || `npm exited with status ${install.status ?? install.signal}`;
+    return finish(diagnostic(`could not install ${spec}`, detail, version), env);
+  }
+
+  const bin = join(prefix, "node_modules", "@invariantly", "cli", "dist", "index.js");
+  const args = [bin, "check", file, "--json", ...(base === undefined ? [] : ["--base", base])];
+  const cli = spawnSync(node, args, { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
+  if (cli.error) return finish(diagnostic("could not launch the CLI", cli.error.message, version), env);
+  if (cli.signal) return finish(diagnostic(`the CLI was terminated by ${cli.signal}`, (cli.stderr ?? "").trim(), version), env);
+
+  return finish(render({ stdout: cli.stdout ?? "", stderr: cli.stderr ?? "", exit: cli.status, base, version }), env);
+}
+
+/** Logs the result, appends the summary when a path is set, and returns the exit code. */
+function finish({ summary, log, exit }, env) {
+  console.log(log);
+  const path = env.GITHUB_STEP_SUMMARY;
+  if (!path) return exit;
+  try {
+    appendFileSync(path, summary);
+  } catch (error) {
+    console.error(`⛔ cannot write the job summary to ${path}: ${error.message}`);
+    return 2;
+  }
+  return exit;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  process.exitCode = main();
+}

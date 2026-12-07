@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "file": "invariants.yaml",
+  "ok": true,
+  "ruleCount": 1,
+  "problems": [],
+  "testFileCount": 1,
+  "untested": [],
+  "unknownMarkers": [],
+  "links": [
+    {
+      "id": "INV-01",
+      "file": "a.test.ts",
+      "line": 1,
+      "test": "[INV-01] a",
+      "active": true
+    }
+  ],
+  "contractChange": {
+    "changed": true,
+    "reasons": [
+      {
+        "kind": "marker-removed",
+        "path": "a.test.ts",
+        "ruleId": "INV-01"
+      }
+    ]
+  },
+  "warnings": []
+}
