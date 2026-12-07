@@ -255,6 +255,15 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(lines.at(-1)).toBe(`::${token}::`);
   });
 
+  it("[INV-10] fails the job with exit 1 for an invalid registry", () => {
+    const ws = workspace();
+    writeFileSync(join(ws, "invariants.yaml"), "version: 0\nrules:\n  - id: INV-01\n    statement: A.\n");
+    const r = runAction(ws, { INV_EVENT: "push" });
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("### Invalid registry");
+    expect(r.summary).toContain("source");
+  });
+
   it("[INV-10] passes the job when the pull request changes a contract", () => {
     const ws = workspace();
     const base = git(ws, "rev-parse", "HEAD");
