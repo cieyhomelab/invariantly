@@ -18,7 +18,7 @@ Ship a composite GitHub Action (`action.yml` at the root + `action/run.mjs`) tha
 - No CLI source, schema, registry or contract-path change; no runtime dependency.
 - No version bump, publish or tag (owner, Phase 3 of the spec).
 - No change to `.github/workflows/ci.yml` (#17).
-- No new `INV-NN` rule (spec A7; proposed to the owner instead).
+- ~~No new `INV-NN` rule (spec A7)~~ — superseded by the owner on 2026-12-07: INV-10 added (Phase 4).
 
 ## Implementation Plan
 
