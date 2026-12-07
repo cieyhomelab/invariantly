@@ -12,13 +12,13 @@ A maintainer who wants invariantly to gate pull requests today has to write thei
 
 - D13 and the brief's future state ("in every PR, CI runs `check` without AI and marks contract changes") call for a deterministic CI gate. `check --base` (#15) produces the report, but nothing puts it in a pull request.
 - Without an Action every adopter hand-writes the same fragile steps. The common mistake is the shallow default checkout, which can make `--base` exit `2`.
-- #17 (this repository's own CI) and the owner's Pilot A (D17 starts the pilot "when step 1 runs in Pilot A's CI") wait on this story.
+- #17 (this repository's own CI) and the owner's Pilot A (D17 starts the pilot "when step 1 runs in Pilot A's CI") wait on this story, not on a CLI release (see Prior spec drift).
 - Evidence covers the owner's own pilot only (A01). This spec does not show that anyone else needs the Action.
 
 ## 📝 Prior spec drift
 
 - `.ai/specs/2026-12-06-check-base-contract-change.md` is in sync with the code for what this spec uses: `check --json` carries `schemaVersion: 1`, `contractChange` when `--base` is given and `warnings[]` (`packages/cli/src/index.ts`). An unknown ref or a missing merge base exits `2` with a `git fetch` hint on stderr and no stdout (`packages/cli/src/base.ts`, `missingRefMessage`). A full 40-hex commit id is accepted as a ref (`packages/cli/src/git.ts`, `resolveRef`).
-- `check --base` is **not in any published release**. `@invariantly/cli@0.0.2` (npm, 2026-12-05) predates #15. The Action can only run against a release that contains `--base`; see Risks.
+- **Corrected 2026-12-07 (PR #43):** `check --base` **is** published. `@invariantly/cli@0.0.3` (npm, 2026-12-06, tag `cli-v0.0.3`) ships it; `0.0.2` (2026-12-05) predates #15. `packages/cli/package.json` on `main` is `0.0.3`, so the Action on `main` runs a CLI that has `--base`, and #17 no longer waits on a release.
 
 ## 📝 Proposed Solution
 
@@ -138,7 +138,7 @@ Only the action wrapper and the renderer are new; the checker is the released CL
 - **New files:** `action.yml` at the root (input `file`; no outputs), `action/run.mjs`, and tests in `packages/cli/test/action.test.ts`. That test file calls `render()` with recorded `--json` fixtures, runs `run.mjs` end to end with a fake `npm` on `PATH` that "installs" the built `dist/`, and statically audits `action.yml`.
 - **Docs:** README gets a "Run it in GitHub Actions" section with the workflow above. `BACKWARD_COMPATIBILITY.md` gets a new surface, "7. GitHub Action": the input, the job-result mapping, and the advisory rule. `SECURITY.md` gets a line in the threat model: no token, no secret, a package download from npm only.
 - **Consumers:** #17 (this repository's CI, via `uses: ./`) and Pilot A. Neither changes in this story.
-- **Release coupling:** the Action is referenced by a tag `vX.Y.Z` of this repository, and that tag's `action.yml` defaults to CLI `X.Y.Z`. The script reads `packages/cli/package.json` from its own Action checkout, so a package version bump also updates the Action's pin. Until the next release that default is `0.0.2`, which has no `--base`. `uses: ./` on `main` therefore exits `2` with default inputs until a maintainer releases; #17 waits for that release.
+- **Release coupling:** the Action is referenced by a tag `vX.Y.Z` of this repository, and that tag's `action.yml` defaults to CLI `X.Y.Z`. The script reads `packages/cli/package.json` from its own Action checkout, so a package version bump also updates the Action's pin. That version is `0.0.3`, which has `--base`, so `uses: ./` on `main` works today and #17 does not wait for a release. Tag policy (owner, 2026-12-07): Action releases are tagged `vX.Y.Z`, matching the pinned CLI version; `cli-vX.Y.Z` tags stay for npm publishes; no moving major tag (such as `v0`) before 1.0; README recommends pinning by commit SHA.
 - No CLI source, schema, registry or contract path changes. No runtime dependency is added.
 
 ## 📝 API Contracts
@@ -166,7 +166,7 @@ Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never chang
 
 ## 📝 Risks & Impact Review
 
-- **Release gate (blocks usefulness, not the merge):** no published CLI has `--base`. The Action is usable only once a maintainer bumps `packages/cli/package.json` (Ask First, AGENTS.md), publishes it to npm and pushes the matching `vX.Y.Z` tag. The implementation PR stops before the bump and leaves it to the owner.
+- **Release gate (corrected 2026-12-07):** `@invariantly/cli@0.0.3` already ships `--base`, so the Action is usable today by commit SHA. Only the first `vX.Y.Z` Action tag remains, which the owner pushes; no version bump is needed for it.
 - **New public surface:** the registry input and the "advisory never fails" rule become a contract. Renaming the input later is breaking for every workflow that sets it. Defaults can change compatibly.
 - **Supply chain:** the job downloads the pinned npm package at run time, with install scripts disabled. README recommends pinning the action by commit SHA. The action has no write permission and no token, which bounds the damage to the job result (risk-medium, as labelled on #16).
 - **Direction calls (not defects):** composite rather than JavaScript action; root `action.yml` rather than a separate repository; no Marketplace listing. Each is reversible and listed under Resolved assumptions.
@@ -178,7 +178,7 @@ Job result: CLI exit `0` passes; `1` and `2` fail. A contract change never chang
 - **D15 step 1:** `check`, marker collection and the Action. This is the last piece of step 1.
 - **N01:** not a hosted service or GitHub App. Respected.
 - **R02:** never handles credentials; installs no agent CLI. Respected by the static audit test.
-- **R03:** no AI in CI. Respected; no new registry rule is added in this story (see A7).
+- **R03:** no AI in CI. Respected and guarded by INV-10 (see A7).
 - **Owner decision on #16 (2026-12-06):** contract change advisory, no label, `contents: read`, exit `2` with a `fetch-depth: 0` hint. Implemented as specified. The follow-ups (CODEOWNERS, `--fail-on-contract-change`) stay out.
 
 No decision is superseded.
@@ -193,14 +193,14 @@ No decision is superseded.
 | A4 | Which commit is used as the base? | `github.event.pull_request.base.sha` on `pull_request`; coverage only on other events | A commit id needs no branch-name resolution and is exact for the event. Reversible. |
 | A5 | Where does the `fetch-depth: 0` hint come from? | The action adds it on exit `2` when the CLI reports a missing base ref or merge base; the CLI message stays as it is | It keeps a GitHub-specific hint out of a host-neutral CLI, and no CLI change is needed. Reversible. |
 | A6 | How is the CLI version selected? | Read the package manifest from the Action checkout. The tag is the only public version selector. | Each release uses the CLI it was verified against. |
-| A7 | Add a registry rule (an `INV-NN`) for "the Action makes no AI call and reads no secret"? | Not in this story; tests are named without a marker, and a rule is proposed to the owner | Adding a rule is Ask First (AGENTS.md); this is the most reversible choice. Reversible. |
+| A7 | Add a registry rule (an `INV-NN`) for "the Action makes no AI call and reads no secret"? | **Owner decision 2026-12-07 (PR #43):** add INV-10 (`status: proposed`, `check: integration`): "The GitHub Action makes no AI call, reads no secret, and fails the job only on coverage problems (exit 1) or setup errors (exit 2), never because of a contract change." `action.yml` and `action/**` join `contract_paths`; the guarding tests carry `[INV-10]`. | Approved by the owner; the PR carries `contract-change`. |
 | A8 | Should the action expose outputs (e.g. `contract-change`) for later labelling workflows? | No outputs in this story | Least new surface; outputs can be added compatibly with the CODEOWNERS or label follow-up. Reversible. |
 
 ## 📋 Phasing
 
 - **Phase 1:** `action/run.mjs`, with the renderer, the job-result mapping and the install/run phases, tested against recorded `--json` fixtures and a fake `npm`. Shippable alone and inert until `action.yml` uses it.
 - **Phase 2:** `action.yml` (Node detection, inputs through `env:`, a call to `run.mjs`) and the static audit tests, plus README, `BACKWARD_COMPATIBILITY.md` §7 and `SECURITY.md`.
-- **Phase 3 (owner, outside this PR):** a CLI release that contains `--base` and its `vX.Y.Z` tag. Before announcing availability, run the documented adopter workflow on GitHub against the Action tag and its published default CLI. Then #17 dogfoods the Action in this repository's CI.
+- **Phase 3 (owner, outside this PR):** the first `vX.Y.Z` Action tag (the CLI with `--base` is already published as `0.0.3`). Before announcing availability, #17 dogfoods the Action in this repository's CI (pass case), and a public sandbox repository exercises the fail and shallow-checkout cases (QA plan on PR #43).
 
 ## 📋 Implementation Plan
 
@@ -217,7 +217,7 @@ No decision is superseded.
 
 **Phase 3 (owner; listed so it is not lost)**
 
-6. Bump and publish the CLI with `--base`, and tag `vX.Y.Z` (Ask First; never by automation).
+6. ~~Bump and publish the CLI with `--base`~~ (done: `0.0.3`). Push the first Action tag `vX.Y.Z` matching the pinned CLI version (owner; never by automation).
 7. Before announcing availability, run the README workflow on GitHub with the released Action tag and its default CLI version. Verify a passing pull request with an advisory contract change and a failing pull request with a named uncovered rule. In a separate run, omit `fetch-depth: 0` on an ordinary PR whose base SHA or merge base is missing from the default shallow checkout. Verify exit `2` and that the job summary says to set `fetch-depth: 0` on `actions/checkout`. Record the workflow run links with the release evidence. This smoke test is required for announcing availability and may occur after the implementation PR merges.
 8. #17: `uses: ./` in `.github/workflows/ci.yml`, which exercises the Action end to end on GitHub.
 
