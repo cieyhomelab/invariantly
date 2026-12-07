@@ -85,7 +85,7 @@ jobs:
 - **Coverage gates the job.** The job fails when `check` exits `1` (invalid registry, a rule without an active test, an unknown marker) or `2` (usage or file error, missing history, install failure, unexpected CLI output). The job summary lists the untested rules, unknown markers and warnings.
 - **A contract change is advisory.** If the PR changes a promise, the summary shows a "Contract change (advisory — does not fail this job)" section with one line per reason. It never fails the job and the Action applies no label.
 - **Pin by full commit SHA.** The job downloads `@invariantly/cli` from npm at run time (install scripts disabled), so pin the Action to a commit SHA rather than a movable tag.
-- **Minimal trust.** The Action needs only `contents: read`. It reads no token and no secret, and makes no AI call.
+- **Minimal trust.** The Action needs only `contents: read`. It reads no token and no secret, and makes no AI call. It pins `@invariantly/cli` exactly; the CLI's own dependencies resolve within their semver ranges at run time.
 - **Events.** Use `pull_request`. `pull_request_target` is unsupported and exits `2`: its default checkout is the base branch, so it would check the wrong code. On `push` and `workflow_dispatch` the Action runs coverage only, and the summary says the contract change was not evaluated.
 - **Input.** `file` (default `invariants.yaml`) is the registry path relative to the workspace. There are no outputs.
 

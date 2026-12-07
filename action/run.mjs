@@ -3,7 +3,7 @@
 // write the job summary and exit with the CLI's code. Node built-ins only; no network
 // access of its own (npm does the one download), no token, no secret, no AI.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import process from "node:process";
@@ -208,12 +208,11 @@ export function main(env = process.env, { node = process.execPath } = {}) {
 
   const prefix = join(env.RUNNER_TEMP || tmpdir(), "invariantly");
   const spec = `${PACKAGE}@${version}`;
-  const install = spawnSync("npm", ["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", prefix, spec], {
-    encoding: "utf8",
-    env,
-    shell: process.platform === "win32",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const npmArgs = ["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", prefix, spec];
+  // npm is npm.cmd on Windows, which needs a shell: pass one quoted command line there.
+  const install = process.platform === "win32"
+    ? spawnSync(["npm", ...npmArgs].map((a) => `"${a}"`).join(" "), { encoding: "utf8", env, shell: true, maxBuffer: 64 * 1024 * 1024 })
+    : spawnSync("npm", npmArgs, { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
   if (install.error || install.status !== 0) {
     const detail = install.error ? install.error.message : `${install.stderr ?? ""}${install.stdout ?? ""}`.trim() || `npm exited with status ${install.status ?? install.signal}`;
     return finish(diagnostic(`could not install ${spec}`, detail, version), env);
@@ -222,7 +221,7 @@ export function main(env = process.env, { node = process.execPath } = {}) {
   const bin = join(prefix, "node_modules", "@invariantly", "cli", "dist", "index.js");
   const args = [bin, "check", file, "--json", ...(base === undefined ? [] : ["--base", base])];
   const cli = spawnSync(node, args, { encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 });
-  if (cli.error) return finish(diagnostic("could not launch the CLI", cli.error.message, version), env);
+  if (cli.error) return finish(diagnostic("could not run the CLI", cli.error.message, version), env);
   if (cli.signal) return finish(diagnostic(`the CLI was terminated by ${cli.signal}`, (cli.stderr ?? "").trim(), version), env);
 
   return finish(render({ stdout: cli.stdout ?? "", stderr: cli.stderr ?? "", exit: cli.status, base, version }), env);
@@ -230,7 +229,10 @@ export function main(env = process.env, { node = process.execPath } = {}) {
 
 /** Logs the result, appends the summary when a path is set, and returns the exit code. */
 function finish({ summary, log, exit }, env) {
-  console.log(log);
+  // CLI and npm output is repository-influenced: keep `::` lines in it from acting as workflow commands.
+  const token = `invariantly-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const actions = env.GITHUB_ACTIONS === "true";
+  console.log(actions ? `::stop-commands::${token}\n${log}\n::${token}::` : log);
   const path = env.GITHUB_STEP_SUMMARY;
   if (!path) return exit;
   try {
@@ -242,6 +244,17 @@ function finish({ summary, log, exit }, env) {
   return exit;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+// Run when started as a script, also through a symlinked path. import.meta.filename is
+// already resolved through symlinks, so compare it with the resolved argv[1].
+if (isEntry(process.argv[1])) {
   process.exitCode = main();
+}
+
+function isEntry(argv1) {
+  if (!argv1) return false;
+  try {
+    return realpathSync(resolve(argv1)) === import.meta.filename;
+  } catch {
+    return resolve(argv1) === import.meta.filename;
+  }
 }

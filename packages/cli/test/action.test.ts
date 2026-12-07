@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,7 +195,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     return ws;
   };
 
-  const runAction = (cwd: string, env: Record<string, string | undefined>) => {
+  const runAction = (cwd: string, env: Record<string, string | undefined>, entry?: string) => {
     const npm = fakeNpm();
     const temp = mkdtempSync(join(tmpdir(), "invariantly-runner-"));
     const summary = join(temp, "summary.md");
@@ -212,7 +212,7 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
       ...env,
     };
     for (const key of Object.keys(full)) if (full[key] === undefined) delete full[key];
-    const r = spawnSync(process.execPath, [script], { cwd, env: full as NodeJS.ProcessEnv, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [entry ?? script], { cwd, env: full as NodeJS.ProcessEnv, encoding: "utf8" });
     const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read(summary), npmArgs: read(npm.log).split("\n") };
   };
@@ -228,6 +228,29 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     expect(r.summary).toContain("every rule has an active test");
     expect(r.summary).toContain("No contract change since");
     expect(r.summary).toContain(`@invariantly/cli@${version}`);
+  });
+
+  it("runs when started through a symlinked path instead of exiting 0 silently", () => {
+    const link = join(mkdtempSync(join(tmpdir(), "invariantly-link-")), "repo");
+    symlinkSync(root, link);
+    const r = runAction(workspace(false), { INV_EVENT: "push" }, join(link, "action", "run.mjs"));
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("`INV-01` no active test");
+  });
+
+  it("refuses a file input that looks like a flag", () => {
+    const r = runAction(workspace(), { INV_EVENT: "push", INV_FILE: "--help" });
+    expect(r.status).toBe(2);
+    expect(r.summary).toContain("invalid file input");
+    expect(r.npmArgs).toEqual([""]);
+  });
+
+  it("keeps CLI output from acting as workflow commands on GitHub", () => {
+    const r = runAction(workspace(), { INV_EVENT: "push", GITHUB_ACTIONS: "true" });
+    const lines = r.stdout.trim().split("\n");
+    const token = lines[0].replace("::stop-commands::", "");
+    expect(lines[0]).toMatch(/^::stop-commands::invariantly-/);
+    expect(lines.at(-1)).toBe(`::${token}::`);
   });
 
   it("fails the job when a rule has no active test", () => {
@@ -315,8 +338,8 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
       };
       const exit = main(env, { node: join(temp, "no-such-node") });
       expect(exit).toBe(2);
-      expect(log.mock.calls.join("\n")).toContain("could not launch the CLI");
-      expect(readFileSync(summary, "utf8")).toContain("could not launch the CLI");
+      expect(log.mock.calls.join("\n")).toContain("could not run the CLI");
+      expect(readFileSync(summary, "utf8")).toContain("could not run the CLI");
     });
   });
 });
@@ -361,6 +384,11 @@ describe("action.yml static audit", () => {
       INV_EVENT: "${{ github.event_name }}",
       INV_BASE: "${{ github.event.pull_request.base.sha }}",
     });
+  });
+
+  it("gives setup-node no token", () => {
+    const setup = action.runs.steps.find((s) => s.uses?.startsWith("actions/setup-node@")) as { with?: Record<string, unknown> } | undefined;
+    expect(setup?.with?.token).toBe("");
   });
 
   it("pins every third-party action by commit SHA", () => {
