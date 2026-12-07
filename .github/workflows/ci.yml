@@ -30,6 +30,8 @@ jobs:
       - name: Check every rule has an active test
         run: pnpm run check
       # Dogfooding: this repository's own Action, from the PR's checkout. No token, no secret, no AI.
+      # It installs its own pinned CLI, so it also runs (and writes its job summary) when an
+      # earlier step failed, e.g. `pnpm run check` after a PR drops a rule's only test.
       - name: invariantly check Action (this repo, uses ./)
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: ./
