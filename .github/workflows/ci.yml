@@ -33,5 +33,5 @@ jobs:
       # It installs its own pinned CLI, so it also runs (and writes its job summary) when an
       # earlier step failed, e.g. `pnpm run check` after a PR drops a rule's only test.
       - name: invariantly check Action (this repo, uses ./)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.node == 24 }}
         uses: ./
