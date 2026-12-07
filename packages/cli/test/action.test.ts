@@ -1,0 +1,379 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
+// @ts-expect-error -- plain ESM script without type declarations
+import { main, render } from "../../../action/run.mjs";
+
+// The GitHub Action (action.yml + action/run.mjs). Not a registry rule (spec A7), so no [INV-NN] markers here.
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const script = join(root, "action", "run.mjs");
+const cliDir = fileURLToPath(new URL("../", import.meta.url));
+const version = (JSON.parse(readFileSync(join(cliDir, "package.json"), "utf8")) as { version: string }).version;
+const fixtureDir = fileURLToPath(new URL("./fixtures/action/", import.meta.url));
+const fixture = (name: string) => readFileSync(join(fixtureDir, name), "utf8");
+const BASE = "1111111111111111111111111111111111111111";
+
+type Rendered = { summary: string; log: string; exit: number };
+const show = (stdout: string, exit: number, base: string | undefined = BASE, stderr = ""): Rendered =>
+  render({ stdout, stderr, exit, base, version });
+const edit = (name: string, change: (doc: Record<string, any>) => void) => {
+  const doc = JSON.parse(fixture(name));
+  change(doc);
+  return JSON.stringify(doc);
+};
+
+describe("action render()", () => {
+  it("passes with full coverage and no contract change", () => {
+    const r = show(fixture("pass-no-change.json"), 0);
+    expect(r.exit).toBe(0);
+    expect(r.summary).toContain("every rule has an active test");
+    expect(r.summary).toContain(`No contract change since \`${BASE}\``);
+    expect(r.summary).toContain(`@invariantly/cli@${version}`);
+    expect(r.log).toContain("every rule has an active test");
+  });
+
+  it("shows a contract change as advisory and keeps exit 0", () => {
+    const r = show(fixture("pass-contract-change.json"), 0);
+    expect(r.exit).toBe(0);
+    expect(r.summary).toContain("### Contract change (advisory — does not fail this job)");
+    expect(r.summary).toContain("- `contract-path` `src/contract/api.ts`");
+    expect(r.summary).toContain("- `registry` `invariants.yaml` `INV-02`");
+    expect(r.summary).not.toContain("No contract change");
+  });
+
+  it("lists every recorded reason kind", () => {
+    expect(show(fixture("pass-marker-removed.json"), 0).summary).toContain("- `marker-removed` `a.test.ts` `INV-01`");
+    expect(show(fixture("fail-untested.json"), 1).summary).toContain("- `skip-added` `test/a.test.ts` `INV-03`");
+  });
+
+  it("fails naming untested rules with skipped counts and unknown markers", () => {
+    const r = show(fixture("fail-untested.json"), 1);
+    expect(r.exit).toBe(1);
+    expect(r.summary).toContain("## ❌ invariantly check: 2 problem(s)");
+    expect(r.summary).toContain("- `INV-03` no active test (1 skipped or todo)");
+    expect(r.summary).toContain("- `test/a.test.ts:4` `[INV-99]`");
+    expect(r.log).toContain("INV-03  no active test");
+  });
+
+  it("shows warnings in a collapsed block with their codes", () => {
+    const r = show(fixture("fail-untested.json"), 1);
+    expect(r.summary).toContain("<details><summary>Warnings (1)</summary>");
+    expect(r.summary).toContain("- `lexical-fault` `test/test_bad.py:1`");
+  });
+
+  it("shows the problems of an invalid registry", () => {
+    const r = show(fixture("fail-invalid.json"), 1);
+    expect(r.exit).toBe(1);
+    expect(r.summary).toContain("### Invalid registry");
+    expect(r.summary).toContain("- `(file)` YAML: Flow sequence");
+  });
+
+  it("prints an unknown reason kind as-is and keeps the exit code", () => {
+    const stdout = edit("pass-contract-change.json", (d) => { d.contractChange.reasons[0].kind = "future-kind"; });
+    const r = show(stdout, 0);
+    expect(r.exit).toBe(0);
+    expect(r.summary).toContain("- `future-kind` `src/contract/api.ts`");
+  });
+
+  it("prints an unknown warning code as-is and keeps the exit code", () => {
+    const stdout = edit("fail-untested.json", (d) => { d.warnings[0].code = "brand-new-code"; d.extra = { ignored: true }; });
+    const r = show(stdout, 1);
+    expect(r.exit).toBe(1);
+    expect(r.summary).toContain("`brand-new-code`");
+  });
+
+  it("reports coverage only when no base was given", () => {
+    const r: Rendered = render({ stdout: fixture("nobase-fail.json"), stderr: "", exit: 1, base: undefined, version });
+    expect(r.exit).toBe(1);
+    expect(r.summary).toContain("Contract change not evaluated");
+  });
+
+  it("adds the fetch-depth hint for a missing base ref and exits 2", () => {
+    const r = show("", 2, BASE, fixture("exit2-missing-base.stderr.txt"));
+    expect(r.exit).toBe(2);
+    expect(r.summary).toContain("base ref not found");
+    expect(r.summary).toContain("set `fetch-depth: 0` on the `actions/checkout` step");
+    expect(r.log).toContain("fetch-depth: 0");
+    const merge = show("", 2, BASE, "merge base not found: abc and HEAD share no history");
+    expect(merge.summary).toContain("fetch-depth: 0");
+  });
+
+  it("gives no hint for other exit 2 errors", () => {
+    const r = show("", 2, BASE, "File not found: invariants.yaml\n");
+    expect(r.exit).toBe(2);
+    expect(r.summary).toContain("File not found: invariants.yaml");
+    expect(r.summary).not.toContain("fetch-depth");
+  });
+
+  const bad: Array<[string, string, number, string | undefined]> = [
+    ["empty output", "", 0, BASE],
+    ["malformed JSON", "{", 0, BASE],
+    ["a JSON array", "[]", 0, BASE],
+    ["an unsupported schema version", edit("pass-no-change.json", (d) => { d.schemaVersion = 2; }), 0, BASE],
+    ["ok disagreeing with exit 0", edit("pass-no-change.json", (d) => { d.ok = false; }), 0, BASE],
+    ["ok disagreeing with exit 1", fixture("pass-no-change.json"), 1, BASE],
+    ["a non-boolean ok", edit("pass-no-change.json", (d) => { d.ok = "yes"; }), 0, BASE],
+    ["a missing untested list", edit("pass-no-change.json", (d) => { delete d.untested; }), 0, BASE],
+    ["a malformed untested entry", edit("fail-untested.json", (d) => { d.untested[0].skipped = "1"; }), 1, BASE],
+    ["a malformed problem", edit("fail-invalid.json", (d) => { d.problems[0] = { path: 1 }; }), 1, BASE],
+    ["a malformed unknown marker", edit("fail-untested.json", (d) => { d.unknownMarkers[0].line = "4"; }), 1, BASE],
+    ["a warning code that is not a string", edit("fail-untested.json", (d) => { d.warnings[0].code = 7; }), 1, BASE],
+    ["missing contractChange with --base", edit("pass-no-change.json", (d) => { delete d.contractChange; }), 0, BASE],
+    ["changed true with no reasons", edit("pass-no-change.json", (d) => { d.contractChange.changed = true; }), 0, BASE],
+    ["changed false with reasons", edit("pass-contract-change.json", (d) => { d.contractChange.changed = false; }), 0, BASE],
+    ["a null reason", edit("pass-contract-change.json", (d) => { d.contractChange.reasons = [null]; }), 0, BASE],
+    ["a reason kind that is not a string", edit("pass-contract-change.json", (d) => { d.contractChange.reasons[0].kind = 3; }), 0, BASE],
+    ["a ruleId that is not a string", edit("pass-contract-change.json", (d) => { d.contractChange.reasons[1].ruleId = 2; }), 0, BASE],
+    ["an unexpected exit status", fixture("pass-no-change.json"), 3, BASE],
+  ];
+  it.each(bad)("exits 2 with 'unexpected CLI output' for %s", (_name, stdout, exit, base) => {
+    const r = show(stdout, exit, base);
+    expect(r.exit).toBe(2);
+    expect(r.summary).toContain("unexpected CLI output");
+    expect(r.log).toContain("unexpected CLI output");
+  });
+
+  it("makes repository text inert in the summary", () => {
+    const stdout = edit("fail-untested.json", (d) => {
+      d.unknownMarkers[0].file = "a`b<script>.test.ts";
+      d.warnings[0].message = "<img src=x onerror=alert(1)> **bold**\n## heading";
+    });
+    const r = show(stdout, 1);
+    expect(r.summary).not.toContain("<img");
+    expect(r.summary).not.toContain("\n## heading");
+    expect(r.summary).toContain("- ``a`b<script>.test.ts:4``");
+  });
+});
+
+describe("action run.mjs end to end", () => {
+  /** A fake `npm` that records its arguments and "installs" the built CLI by linking packages/cli. */
+  const fakeNpm = () => {
+    const dir = mkdtempSync(join(tmpdir(), "invariantly-npm-"));
+    const npm = join(dir, "npm");
+    writeFileSync(
+      npm,
+      `#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_NPM_LOG"
+if [ -n "$FAKE_NPM_FAIL" ]; then echo "npm ERR! 404 Not Found - @invariantly/cli" >&2; exit 1; fi
+prefix=""; prev=""
+for a in "$@"; do [ "$prev" = "--prefix" ] && prefix="$a"; prev="$a"; done
+mkdir -p "$prefix/node_modules/@invariantly"
+ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
+`,
+    );
+    chmodSync(npm, 0o755);
+    return { dir, log: join(dir, "args.txt") };
+  };
+
+  const gitEnv = {
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.invalid",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.invalid",
+  };
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, env: { ...process.env, ...gitEnv }, encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+
+  /** A workspace with a registry, one test, its own package.json, committed to git. */
+  const workspace = (tested = true) => {
+    const ws = mkdtempSync(join(tmpdir(), "invariantly-ws-"));
+    writeFileSync(join(ws, "invariants.yaml"), "version: 0\nrules:\n  - id: INV-01\n    statement: A.\n    source: S\n    rationale: R\n");
+    writeFileSync(join(ws, "a.test.ts"), tested ? 'it("[INV-01] a", () => {});\n' : 'it("a", () => {});\n');
+    writeFileSync(join(ws, "package.json"), JSON.stringify({ name: "caller", version: "9.9.9", dependencies: { "@invariantly/cli": "9.9.9" } }));
+    git(ws, "init", "-q", "-b", "main");
+    git(ws, "add", "-A");
+    git(ws, "commit", "-qm", "base");
+    return ws;
+  };
+
+  const runAction = (cwd: string, env: Record<string, string | undefined>) => {
+    const npm = fakeNpm();
+    const temp = mkdtempSync(join(tmpdir(), "invariantly-runner-"));
+    const summary = join(temp, "summary.md");
+    const full: Record<string, string | undefined> = {
+      ...process.env,
+      ...gitEnv,
+      PATH: `${npm.dir}${delimiter}${process.env.PATH}`,
+      FAKE_NPM_LOG: npm.log,
+      FAKE_CLI: cliDir,
+      RUNNER_TEMP: temp,
+      GITHUB_STEP_SUMMARY: summary,
+      INV_FILE: "invariants.yaml",
+      INV_EVENT: "pull_request",
+      ...env,
+    };
+    for (const key of Object.keys(full)) if (full[key] === undefined) delete full[key];
+    const r = spawnSync(process.execPath, [script], { cwd, env: full as NodeJS.ProcessEnv, encoding: "utf8" });
+    const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read(summary), npmArgs: read(npm.log).split("\n") };
+  };
+
+  it("installs the Action's own CLI version with --ignore-scripts, not the caller's", () => {
+    const ws = workspace();
+    const r = runAction(ws, { INV_BASE: git(ws, "rev-parse", "HEAD") });
+    expect(r.npmArgs).toContain(`@invariantly/cli@${version}`);
+    expect(r.npmArgs).toContain("--ignore-scripts");
+    expect(r.npmArgs).toContain("--no-save");
+    expect(r.npmArgs.join(" ")).not.toContain("9.9.9");
+    expect(r.status).toBe(0);
+    expect(r.summary).toContain("every rule has an active test");
+    expect(r.summary).toContain("No contract change since");
+    expect(r.summary).toContain(`@invariantly/cli@${version}`);
+  });
+
+  it("fails the job when a rule has no active test", () => {
+    const ws = workspace(false);
+    const r = runAction(ws, { INV_BASE: git(ws, "rev-parse", "HEAD") });
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("`INV-01` no active test");
+  });
+
+  it("exits 2 with 'could not install' when the install fails", () => {
+    const r = runAction(workspace(), { INV_BASE: BASE, FAKE_NPM_FAIL: "1" });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain(`could not install @invariantly/cli@${version}`);
+    expect(r.stdout).toContain("npm ERR! 404");
+    expect(r.summary).toContain("could not install");
+  });
+
+  it("exits 2 with the fetch-depth hint for a base commit missing from the checkout", () => {
+    const r = runAction(workspace(), { INV_BASE: BASE });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain("base ref not found");
+    expect(r.stdout).toContain("fetch-depth: 0");
+    expect(r.summary).toContain("set `fetch-depth: 0` on the `actions/checkout` step");
+  });
+
+  it("exits 2 when a pull_request event has no base SHA, before installing", () => {
+    const r = runAction(workspace(), { INV_BASE: "" });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain("no base commit");
+    expect(r.summary).toContain("no base commit");
+    expect(r.npmArgs).toEqual([""]);
+  });
+
+  it("refuses pull_request_target", () => {
+    const r = runAction(workspace(), { INV_EVENT: "pull_request_target", INV_BASE: BASE });
+    expect(r.status).toBe(2);
+    expect(r.summary).toContain("pull\\_request\\_target is not supported");
+  });
+
+  it("runs coverage only on a push event", () => {
+    const r = runAction(workspace(), { INV_EVENT: "push", INV_BASE: "" });
+    expect(r.status).toBe(0);
+    expect(r.summary).toContain("Contract change not evaluated");
+  });
+
+  it("still logs the result without GITHUB_STEP_SUMMARY", () => {
+    const r = runAction(workspace(), { INV_EVENT: "push", GITHUB_STEP_SUMMARY: undefined });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("every rule has an active test");
+  });
+
+  it("exits 2 when the summary cannot be appended", () => {
+    const dir = mkdtempSync(join(tmpdir(), "invariantly-summary-"));
+    const r = runAction(workspace(), { INV_EVENT: "push", GITHUB_STEP_SUMMARY: dir });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain("every rule has an active test");
+    expect(r.stderr).toContain("cannot write the job summary");
+  });
+
+  it("exits 2 when the CLI is terminated by a signal", () => {
+    const fake = mkdtempSync(join(tmpdir(), "invariantly-cli-"));
+    mkdirSync(join(fake, "dist"));
+    writeFileSync(join(fake, "dist", "index.js"), "process.kill(process.pid, 'SIGKILL');\n");
+    const r = runAction(workspace(), { INV_EVENT: "push", FAKE_CLI: fake });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain("terminated by SIGKILL");
+    expect(r.summary).toContain("terminated by SIGKILL");
+  });
+
+  describe("in process", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("exits 2 when the CLI cannot be launched", () => {
+      const npm = fakeNpm();
+      const temp = mkdtempSync(join(tmpdir(), "invariantly-runner-"));
+      const summary = join(temp, "summary.md");
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const env = {
+        PATH: `${npm.dir}${delimiter}${process.env.PATH}`,
+        FAKE_NPM_LOG: npm.log,
+        FAKE_CLI: cliDir,
+        RUNNER_TEMP: temp,
+        GITHUB_STEP_SUMMARY: summary,
+        INV_EVENT: "push",
+      };
+      const exit = main(env, { node: join(temp, "no-such-node") });
+      expect(exit).toBe(2);
+      expect(log.mock.calls.join("\n")).toContain("could not launch the CLI");
+      expect(readFileSync(summary, "utf8")).toContain("could not launch the CLI");
+    });
+  });
+});
+
+describe("action.yml static audit", () => {
+  const text = readFileSync(join(root, "action.yml"), "utf8");
+  const action = parse(text) as {
+    inputs: Record<string, { default?: string }>;
+    outputs?: unknown;
+    runs: { using: string; steps: Array<{ run?: string; uses?: string; env?: Record<string, string> }> };
+  };
+  const source = readFileSync(script, "utf8");
+
+  it("references no secret or token", () => {
+    for (const body of [text, source]) {
+      expect(body).not.toMatch(/secrets\./);
+      expect(body).not.toMatch(/github\.token/);
+      expect(body).not.toMatch(/GITHUB_TOKEN/);
+    }
+  });
+
+  it("installs no agent CLI", () => {
+    for (const body of [text, source]) {
+      expect(body).not.toMatch(/claude|codex|gemini|@anthropic-ai|openai/i);
+    }
+  });
+
+  it("is a composite action whose only input is file", () => {
+    expect(action.runs.using).toBe("composite");
+    expect(Object.keys(action.inputs)).toEqual(["file"]);
+    expect(action.inputs.file.default).toBe("invariants.yaml");
+    expect(action.outputs).toBeUndefined();
+  });
+
+  it("passes inputs and event data to shells only through env", () => {
+    for (const step of action.runs.steps) {
+      if (step.run !== undefined) expect(step.run).not.toContain("${{");
+    }
+    const runner = action.runs.steps.find((s) => s.run?.includes("action/run.mjs"));
+    expect(runner?.env).toEqual({
+      INV_FILE: "${{ inputs.file }}",
+      INV_EVENT: "${{ github.event_name }}",
+      INV_BASE: "${{ github.event.pull_request.base.sha }}",
+    });
+  });
+
+  it("pins every third-party action by commit SHA", () => {
+    for (const step of action.runs.steps) {
+      if (step.uses !== undefined) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+
+  it("run.mjs imports only Node built-ins without network or AI modules", () => {
+    const imports = [...source.matchAll(/^import\s[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
+    expect(imports.length).toBeGreaterThan(0);
+    for (const name of imports) expect(["node:fs", "node:path", "node:process", "node:os", "node:child_process"]).toContain(name);
+    expect(source).not.toMatch(/\bimport\s*\(/);
+    expect(source).not.toMatch(/\brequire\s*\(/);
+  });
+});
