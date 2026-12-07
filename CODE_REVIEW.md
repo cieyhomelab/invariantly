@@ -20,9 +20,13 @@ The contract paths are:
 - `schema/**`
 - `packages/cli/src/validate.ts`
 - `packages/cli/src/check.ts`
+- `packages/cli/src/git.ts`
+- `packages/cli/src/base.ts`
+- `action.yml`
+- `action/**`
 - `.ai/agentic.config.json`
 
-The first four come from `contract_paths` in `invariants.yaml`; the pipeline config is protected because it decides what automation may do.
+All but the last come from `contract_paths` in `invariants.yaml`; the pipeline config is protected because it decides what automation may do.
 
 - A PR that touches any contract path MUST carry the `contract-change` label. A missing label is a **blocker**.
 - A change to the registry (`invariants.yaml`: a rule added, removed, reworded, or its `id`, `status`, `check`, `components` or `contract_paths` changed) or to the schema is a contract change even when the diff looks trivial.

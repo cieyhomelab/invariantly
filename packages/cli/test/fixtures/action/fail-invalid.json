@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "file": "invariants.yaml",
+  "ok": false,
+  "ruleCount": 0,
+  "problems": [
+    {
+      "path": "",
+      "message": "YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1"
+    }
+  ],
+  "testFileCount": 0,
+  "untested": [],
+  "unknownMarkers": [],
+  "links": [],
+  "contractChange": {
+    "changed": true,
+    "reasons": [
+      {
+        "kind": "contract-path",
+        "path": "src/contract/api.ts"
+      },
+      {
+        "kind": "registry",
+        "path": "invariants.yaml",
+        "ruleId": "INV-02"
+      },
+      {
+        "kind": "skip-added",
+        "path": "test/a.test.ts",
+        "ruleId": "INV-03"
+      }
+    ]
+  },
+  "warnings": []
+}

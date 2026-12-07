@@ -1,0 +1,46 @@
+name: invariantly check
+description: Fail a pull request when a rule in invariants.yaml has no active test; report contract changes as advisory. No AI, no token.
+author: invariantly
+branding:
+  icon: shield
+  color: green
+
+# Needs only `permissions: contents: read` and `actions/checkout` with `fetch-depth: 0`.
+# Inputs reach the shell only through `env:`, never through `${{ }}` inside a script.
+inputs:
+  file:
+    description: Registry path, relative to the workspace.
+    required: false
+    default: invariants.yaml
+
+runs:
+  using: composite
+  steps:
+    - name: Detect Node 22 or newer
+      id: node
+      shell: bash
+      run: |
+        major=0
+        if command -v node >/dev/null 2>&1; then
+          major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+        fi
+        if [ "$major" -ge 22 ] 2>/dev/null; then
+          echo "setup=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "setup=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Set up Node 22
+      if: steps.node.outputs.setup == 'true'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: 22
+        token: ""   # no token: Node is fetched anonymously
+
+    - name: Run invariantly check
+      shell: bash
+      env:
+        INV_FILE: ${{ inputs.file }}
+        INV_EVENT: ${{ github.event_name }}
+        INV_BASE: ${{ github.event.pull_request.base.sha }}
+      run: node "$GITHUB_ACTION_PATH/action/run.mjs"

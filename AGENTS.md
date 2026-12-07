@@ -13,12 +13,13 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 | add, edit or retire a rule of this repo | `invariants.yaml` | contract path; never reuse an id; link a `[INV-NN]` test |
 | add or fix a test | `packages/cli/test/` | name guarding tests `[INV-NN] …`; CLI tests run the built `dist/` |
 | change the build, packaging or published files | `packages/cli/package.json`, `packages/cli/scripts/copy-assets.mjs` | root files are the source; package copies are generated |
+| change the GitHub Action | `action.yml`, `action/run.mjs` | contract path; keep INV-10 green; no AI call, no secret, inputs only via `env:` |
 | change CI | `.github/workflows/ci.yml` | keep Node 22 and 24; no AI calls in CI |
 | change user-facing docs or the threat model | `README.md`, `docs/format.md`, `SECURITY.md` | describe what ships today; roadmap items stay labelled as planned |
 
 ## Always
 
-1. **MUST treat `invariants.yaml`, `schema/**`, `packages/cli/src/validate.ts` and `packages/cli/src/check.ts` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
+1. **MUST treat `invariants.yaml`, `schema/**`, `packages/cli/src/validate.ts`, `packages/cli/src/check.ts`, `packages/cli/src/git.ts`, `packages/cli/src/base.ts`, `action.yml` and `action/**` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
 2. **MUST name every test that guards a rule with its id in brackets**, e.g. `it("[INV-02] reports every missing required field", …)` — the planned `invariantly check` links tests to rules by this marker.
 3. **MUST keep `validateText` free of file-system access and `validateFile` read-only** — INV-03 promises that validation never writes, moves or deletes a file.
 4. **MUST return exit code `0` only for a valid registry, `1` for an invalid one, `2` for usage or file errors** — CI depends on it (INV-04); `check` also returns `1` for a rule without an active test or an unknown marker (INV-08).
