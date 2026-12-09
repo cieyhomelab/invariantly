@@ -1,3 +1,5 @@
+Update 2026-12-09: the owner now has a case — see 2026-12-09-owner-case-hardcoded-path.md.
+
 # Interview — project owner, 2026-12-05
 
 - Tag: `[INTERVIEW]` project owner, written answer (E01-T01, Q01)
