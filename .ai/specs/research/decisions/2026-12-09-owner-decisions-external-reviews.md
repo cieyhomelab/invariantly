@@ -14,7 +14,11 @@
   - maintenance median ≤15 min/week per repository.
 - For `check` (the "check only" part of 0.1, D15 step 1), success is reliable rule-to-test linking, detection of removed safeguards, and a useful contract-change report. Bug detection beyond that is judged only once `analyze`/`generate` exist.
 - Owner's wording: "For 0.1 (check only)". The session recorded it as the check-only part of 0.1. It does not narrow 0.1 (D04, D15 and D18 are unchanged). The owner can correct this reading.
-- Not stated: a rationale, a review date, which metric is primary, and whether the seeded-violation target judges the check-only pilot or waits for `analyze`/`generate` (brief Q12).
+- Not stated: a rationale, a review date, which metric is primary.
+- Owner's answers, 2026-12-09 (brief Q10, Q12, Q13):
+  - Q10: it is the check-only part of 0.1; 0.1 is not narrowed.
+  - Q12: the seeded-violation target waits for `analyze`/`generate`; the check-only pilot is judged on weakening cases, linking and the contract-change report.
+  - Q13: the ≥70% target is scored only on the violations produced by the other model; owner-made violations are reported separately as supporting data.
 - Status: active (targets are provisional).
 
 ## D24 — Pivot signal in Kill criteria
@@ -25,7 +29,7 @@
 ## D25 — Second A02 measure: proposal acceptance
 
 - Decision: next to D18, measure proposal acceptance: ≥70% of proposed rules accepted without substantial rewrite, each with a source. It is a second measure. It does not replace D18; D18's decision rule is unchanged. Record it in #53 (done as a comment on #53, 2026-12-09).
-- Not stated: how a result that meets D18 but misses this measure changes the D18 verdict.
+- Owner's answer, 2026-12-09 (brief Q11): D18 decides. On its first use D25 is informative: below 70% triggers a review of the rejected proposals, not a stop. If D25 passes and D18 fails, D18 decides.
 - Status: active.
 
 ## D26 — Adoption criteria are a post-R1 goal
@@ -40,4 +44,4 @@
 ## Collection plan — seeded-violation experiment
 
 - Add a seeded-violation experiment on a copy of Pilot A. Part of the violations come from a different model than the one that wrote the tests, and all of them stay hidden until scoring.
-- Not stated: whether this partly-other-model set counts as D23's "held-out set prepared independently of the generating agent" (brief Q13).
+- Scoring (owner's answer to Q13): the ≥70% target counts only the violations produced by the other model; owner-made violations are reported separately as supporting data.
