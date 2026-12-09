@@ -28,6 +28,7 @@
 - The preferred held-out set is real historical bugs taken from git history (the commit before the fix), from Pilot A plus 2–3 public repositories. They are independent of any model by construction.
 - Violations written by another model become a supplement.
 - The Q13 scoring answer stays: the ≥70% target is scored only on violations not written by the owner or by the model that wrote the tests.
+- Owner's answer to Q15, 2026-12-09: a historical bug counts toward the ≥70% score whoever introduced it. The Q13 exclusion covers only violations written on purpose by the owner or by the model that wrote the tests. Two conditions: the bug predates the test linked to the rule it breaks, and the model writing the tests is not shown the fixing commit.
 - Not adopted: the reviewer's suggestion of 20 open-source projects. It is out of budget (D17: 1–2 days a week).
 
 ## README
@@ -37,4 +38,4 @@
 ## Open after the independent review of this refresh (not owner decisions)
 
 - Q14 (extended): whether a rule is verified when one of its linked tests fails or only when all do, and where the verify step sits in Scope.
-- Q15: whether a historical bug counts toward the ≥70% score when it was introduced by the owner or by the model that writes the tests. Pilot A is the owner's project; if its historical bugs were introduced by the owner or by an agent, the restated Q13 rule may exclude them. How Pilot A's code was written is not recorded in this repository.
+- Q15 (answered 2026-12-09, see above): whether a historical bug counts toward the ≥70% score when it was introduced by the owner or by the model that writes the tests. Pilot A is the owner's project; if its historical bugs were introduced by the owner or by an agent, the restated Q13 rule may exclude them. How Pilot A's code was written is not recorded in this repository.
