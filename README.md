@@ -42,6 +42,8 @@ pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.m
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
+A passing `check` means every rule has an active marked test, not that the test would catch a violation of the rule; verifying linked tests against planted violations is planned (see [Roadmap](#roadmap)).
+
 Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test or an unknown marker, `2` usage or file error. With `--json`, stdout carries one document: `schemaVersion` (`1`), the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]`, `links[]` (`id`, `file`, `line`, `test`, `active`) and `warnings[]` (`code`, `message`, `path`, `line?`). In `--json` mode warnings go into `warnings[]` and not to stderr. `validate --json` carries `schemaVersion` too.
 
 ### Report a contract change
@@ -57,7 +59,7 @@ With `--base <ref>`, `check` also compares the merge base of `<ref>` and `HEAD` 
 - `marker-removed`: a guarding test was deleted or renamed so it no longer carries the marker;
 - `skip-added`: a guarding test was newly skipped.
 
-The result is advisory: it never changes the exit code. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
+The result is advisory: it never changes the exit code. This is an interim setting while the maintainers pilot the tool: a contract change, for any of the reasons above, is reported but does not stop the check, while a rule without an active test does (exit `1`); whether a contract change should stop the check will be reviewed after the first pilot month. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
 
 ## Run it in GitHub Actions
 
@@ -123,6 +125,7 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 - Adapters: pytest (with Hypothesis, on your consent) and vitest (with fast-check).
 - `analyze` / `propose`: agents read the repository and propose rules for you to approve.
 - `generate`: graph, architecture, property and stateful tests, each with a self-test that catches a planted violation.
+- Verification: run each linked test against a planted violation, so a rule counts as verified only when its test fails, not just linked.
 - `serve`: a local panel on `127.0.0.1` to review rules, runs and pull requests.
 - Agents run through the coding-agent CLI you already installed and signed in to (for example Claude Code or Codex), through your own API key, or through a local model. invariantly never handles your credentials.
 - Repository code runs in a container by default.
