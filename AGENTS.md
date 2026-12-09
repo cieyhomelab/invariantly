@@ -16,6 +16,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 | change the GitHub Action | `action.yml`, `action/run.mjs` | contract path; keep INV-10 green; no AI call, no secret, inputs only via `env:` |
 | change CI | `.github/workflows/ci.yml` | keep Node 22 and 24; no AI calls in CI |
 | change user-facing docs or the threat model | `README.md`, `docs/format.md`, `SECURITY.md` | describe what ships today; roadmap items stay labelled as planned |
+| <!-- discovery:routing-start --> product discovery, the product brief, or the backlog | `.ai/specs/product-brief.md`, `.ai/specs/research/`, `.ai/specs/backlog.md`, *Definition of Ready* and *Product decisions as a protected contract* in `SDLC.md` | the brief's non-goals, business rules and decisions are a protected contract; synthetic personas are hypotheses, not evidence <!-- discovery:routing-end --> |
 
 ## Always
 
