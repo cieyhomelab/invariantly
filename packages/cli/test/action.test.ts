@@ -178,8 +178,16 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     GIT_AUTHOR_EMAIL: "t@example.invalid",
     GIT_COMMITTER_NAME: "t",
     GIT_COMMITTER_EMAIL: "t@example.invalid",
+    // Newer git starts background auto-maintenance after `git commit`; it creates and deletes
+    // .git/objects/maintenance.lock (and may repack) while the action reads the fixture repo,
+    // which made base.test.ts flaky (ENOENT). Turn it off here too so .git stays still.
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "maintenance.auto",
+    GIT_CONFIG_VALUE_0: "false",
+    GIT_CONFIG_KEY_1: "gc.auto",
+    GIT_CONFIG_VALUE_1: "0",
   };
-  const git = (cwd: string, ...args: string[]) => {
+  const git =(cwd: string, ...args: string[]) => {
     const r = spawnSync("git", args, { cwd, env: { ...process.env, ...gitEnv }, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
