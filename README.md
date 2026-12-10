@@ -116,7 +116,7 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 
 ## What invariantly is not
 
-- **Not an end-to-end UI testing tool.** Tools such as e2e or Playwright check what a user can do through the interface. invariantly guards domain and code-level promises, and gates changes to them. You can use both.
+- **Not an end-to-end UI testing tool.** End-to-end tools such as Playwright or Cypress check what a user can do through the interface. invariantly guards domain and code-level promises, and gates changes to them. You can use both.
 - **Not a hosted service.** It runs on your machine and in your CI.
 
 ## Roadmap
