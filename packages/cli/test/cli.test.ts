@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,5 +168,86 @@ describe("invariantly CLI", () => {
   it("prints the version and help", () => {
     expect(run("--version").stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
     expect(run("--help").status).toBe(0);
+  });
+  describe("doctor", () => {
+    // A temp PATH entry holding a fake `claude` shell script; `CI` is removed so the
+    // test also passes when the suite itself runs in CI.
+    const fakeClaude = (script: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "invariantly-doctor-"));
+      writeFileSync(join(dir, "claude"), `#!/bin/sh\nPATH=/usr/bin:/bin\n${script}\n`);
+      chmodSync(join(dir, "claude"), 0o755);
+      return dir;
+    };
+    const doctor = (path: string, env: Record<string, string> = {}, ...args: string[]) => {
+      const { CI: _ci, ...rest } = process.env;
+      return spawnSync(process.execPath, [bin, "doctor", ...args], { encoding: "utf8", env: { ...rest, PATH: path, ...env } });
+    };
+
+    it("exits 0 and reports the version and path when claude starts", () => {
+      const dir = fakeClaude(`echo "2.1.211 (Claude Code)"`);
+      const r = doctor(dir);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain(`✔ Claude CLI starts — 2.1.211 (Claude Code) at ${join(dir, "claude")}`);
+      expect(r.stdout).toContain("sign-in: not checked");
+    });
+
+    it("exits 2, names the install page and starts nothing when claude is missing", () => {
+      const empty = mkdtempSync(join(tmpdir(), "invariantly-doctor-"));
+      const r = doctor(empty);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("missing");
+      expect(r.stderr).toContain("https://code.claude.com/docs/en/setup");
+      expect(r.stderr).toContain("does not download or install it");
+    });
+
+    it("does not use a claude in a relative PATH entry", () => {
+      const dir = fakeClaude(`echo "2.1.211 (Claude Code)"`);
+      const r = spawnSync(process.execPath, [bin, "doctor"], { encoding: "utf8", cwd: dir, env: { ...process.env, CI: "", PATH: "." } });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("missing");
+    });
+
+    it("exits 2 when --version fails, without printing the CLI's stderr", () => {
+      const dir = fakeClaude(`echo "do-not-print-this" >&2\nexit 1`);
+      const r = doctor(dir);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("found but not usable — `--version` exited with code 1");
+      expect(r.stderr).toContain(`${join(dir, "claude")} --version`);
+      expect(r.stderr).not.toContain("do-not-print-this");
+    });
+
+    it("exits 2 when --version prints nothing", () => {
+      const r = doctor(fakeClaude("exit 0"));
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("printed no version line");
+    });
+
+    it("exits 2 with a timeout when --version hangs", { timeout: 30_000 }, () => {
+      const started = Date.now();
+      const r = doctor(fakeClaude("exec sleep 60"));
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("did not finish within 10 s");
+      expect(Date.now() - started).toBeLessThan(25_000);
+    });
+
+    it("exits 2 in CI and does not start claude; CI=false behaves as unset", () => {
+      const dir = fakeClaude(`touch "$(dirname "$0")/started"\necho "2.1.211 (Claude Code)"`);
+      const ci = doctor(dir, { CI: "true" });
+      expect(ci.status).toBe(2);
+      expect(ci.stderr).toContain("not available in CI (CI=true)");
+      expect(ci.stderr).toContain("invariantly check");
+      expect(existsSync(join(dir, "started"))).toBe(false);
+      expect(doctor(dir, { CI: "false" }).status).toBe(0);
+      expect(existsSync(join(dir, "started"))).toBe(true);
+    });
+
+    it("exits 2 with the usage text for a file, --json or --base", () => {
+      const dir = fakeClaude(`echo "2.1.211 (Claude Code)"`);
+      for (const args of [["invariants.yaml"], ["--json"], ["--base", "main"]]) {
+        const r = doctor(dir, {}, ...args);
+        expect(r.status).toBe(2);
+        expect(r.stderr).toContain("Usage:");
+      }
+    });
   });
 });

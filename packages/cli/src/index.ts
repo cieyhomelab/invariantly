@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { BaseRefError, compareWithBase, type BaseComparison } from "./base.js";
-import { checkFile, type CheckResult } from "./check.js";
-import { GitError } from "./git.js";
-import { validateFile, type Result } from "./validate.js";
+import type { BaseComparison } from "./base.js";
+import type { CheckResult } from "./check.js";
+import { diagnose, INSTALL_URL, realProbe, rerunCommand, type DoctorResult } from "./doctor.js";
+import type { Result } from "./validate.js";
 
 const pkg = readJson<{ version: string }>("../package.json");
 const schema = readJson<object>("../schema/invariants.v0.schema.json");
@@ -22,6 +22,9 @@ Usage:
                                          <ref> and HEAD change a contract path, a rule, or remove
                                          or skip a guarding test. Advisory: never changes the exit
                                          code. Compares commits only; reads .git, runs no git.
+  invariantly doctor                     Report whether the Claude CLI on PATH starts (runs only
+                                         \`claude --version\`; reads no agent credentials, checks no
+                                         sign-in, installs nothing, does not run in CI)
   invariantly --version
   invariantly --help
 
@@ -30,6 +33,7 @@ Exit codes:
   check     0 valid and every rule linked, 1 invalid registry, a rule without an active test
             or a marker naming an unknown rule, 2 usage or file error (with --base also an
             unknown ref, a missing merge base or a repository the reader cannot handle).
+  doctor    0 the Claude CLI starts, 2 usage error, CLI missing or not usable, CI set, or Windows.
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
@@ -61,10 +65,25 @@ async function main(argv: string[]): Promise<number> {
     console.log(HELP);
     return values.help ? 0 : 2;
   }
+  if (command === "doctor") {
+    if (positionals.length > 1 || values.json || values.base !== undefined) {
+      console.error(`doctor takes no file, --json or --base\n\n${HELP}`);
+      return 2;
+    }
+    return printDoctor(await diagnose(process.env, realProbe()));
+  }
   if ((command !== "validate" && command !== "check") || extra.length > 0) {
     console.error(`Unknown command or extra arguments: ${positionals.join(" ")}\n\n${HELP}`);
     return 2;
   }
+
+  // Loaded here, not at startup, so `doctor` opens no file outside the package (INV-11).
+  const [{ BaseRefError, compareWithBase }, { checkFile }, { GitError }, { validateFile }] = await Promise.all([
+    import("./base.js"),
+    import("./check.js"),
+    import("./git.js"),
+    import("./validate.js"),
+  ]);
 
   const ref = values.base;
   if (ref !== undefined && (command !== "check" || ref === "" || ref.startsWith("-"))) {
@@ -148,6 +167,34 @@ function printContractChange({ ref, contractChange, globs }: BaseComparison): vo
     const glob = globs.get(r.path);
     const detail = r.ruleId ?? (r.kind === "contract-path" && glob !== undefined ? `matches ${glob}` : "");
     console.log(`  ${r.kind.padEnd(width)}  ${r.path}${detail ? `  ${detail}` : ""}`);
+  }
+}
+
+/** Prints the doctor result; success to stdout, everything else to stderr. */
+function printDoctor(result: DoctorResult): number {
+  switch (result.status) {
+    case "available":
+      console.log(`✔ Claude CLI starts — ${result.version} at ${result.path}`);
+      console.log("  sign-in: not checked; invariantly never reads agent credentials");
+      return 0;
+    case "missing":
+      console.error("✖ claude runner: missing — no executable `claude` on PATH");
+      console.error(`  Install Claude Code yourself: ${INSTALL_URL}`);
+      console.error("  invariantly does not download or install it.");
+      return 2;
+    case "unusable":
+      console.error(`✖ claude runner: found but not usable — ${result.reason}`);
+      console.error(`  at ${result.path}`);
+      console.error(`  Run it yourself to see why: ${rerunCommand(result.path!)}`);
+      return 2;
+    case "ci":
+      console.error(`✖ claude runner: not available in CI (CI=${result.ci!.replace(/[\x00-\x1f\x7f-\x9f]/g, "")})`);
+      console.error("  Agent commands run only on your machine. In CI, use `invariantly check`, which makes no AI call.");
+      return 2;
+    case "unsupported-platform":
+      console.error("✖ claude runner: not supported on Windows in this release");
+      console.error("  Use macOS, Linux or WSL.");
+      return 2;
   }
 }
 
