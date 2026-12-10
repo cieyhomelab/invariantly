@@ -25,9 +25,10 @@ Filed in three runs: on 2026-12-05, E01 as the research backlog (Problems and Ta
 | E03-S02 | [#68](https://github.com/invariantly-dev/invariantly/issues/68) | A solo builder runs invariantly analyze and previews the candidate rules, each with a source, while the repository stays untouched | #66 | E03-S01 (#67) | no |
 | E03-S02-T01 | [#69](https://github.com/invariantly-dev/invariantly/issues/69) | The claude runner | #66 | E03-S01 (#67) | no |
 | E03-S03 | [#70](https://github.com/invariantly-dev/invariantly/issues/70) | A solo builder runs invariantly propose and gets a draft registry in invariants.proposed.yaml, which they complete and approve | #66 | E03-S02 (#68) | no |
+| E03-T01 | [#72](https://github.com/invariantly-dev/invariantly/issues/72) | Measure proposal acceptance (D25) at the first real use of propose | #66 | E03-S03 (#70) | no |
 
 Notes:
 - E01-T02b (#32, research): Release gate R1 (Definition of Ready): agent-driven 0.1 features and public announcement wait for this item and Q02. Added on 2026-12-06 as the follow-up to E01-T02 (#8, closed: desk research completed in #33).
 - E03 (2026-12-10): owner answers recorded on #66 — exit codes 0/1/2, the `--json` shape, draft location `invariants.proposed.yaml` (no branch); `propose` runs the analysis itself and `analyze` is the same run without writing. E03-S01 (#67) needs a spec before code (credential and provider-terms boundary). Each story adds its own `[INV-NN]`-tested rules in a `contract-change` PR with maintainer approval.
 
-Reserved ids: E01, E01-T01 … E01-T05, E01-T02b, E02, E02-S01 … E02-S05, E03, E03-S01 … E03-S03, E03-S02-T01. The next epic for this source is E04.
+Reserved ids: E01, E01-T01 … E01-T05, E01-T02b, E02, E02-S01 … E02-S05, E03, E03-S01 … E03-S03, E03-S02-T01, E03-T01. The next epic for this source is E04.
