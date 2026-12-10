@@ -1,10 +1,10 @@
-# `invariantly doctor` reports whether the `claude` runner can be used
+# `invariantly doctor` reports whether the Claude CLI starts
 
 Source: issue #67 (E03-S01, epic #66, depends on nothing). Design authority: `.ai/specs/product-brief.md` (D10, D16, D29, R02, R03, A05, A06), the owner answers on #66 of 2026-12-10 (exit codes `0`/`1`/`2` for agent commands, `2` for an environment error such as a missing CLI or `CI=true`), `BACKWARD_COMPATIBILITY.md` and `AGENTS.md`.
 
 ## 📝 TLDR
 
-A solo builder who wants to try `analyze` or `propose` (#68, #70) finds out only partway through a run that their `claude` CLI is missing, too broken to start, or unusable because they are in CI. Proposed: a new command, `invariantly doctor`, finds `claude` on `PATH`, runs `claude --version` with no input and a timeout, and prints whether the runner is available. It exits `0` when available and `2` when it is not or when `CI` is set. It never opens the CLI's configuration or credential files, never checks or starts a sign-in, makes no model call, and installs nothing. One new rule (INV-11) makes that credential boundary a tested promise of this repository.
+A solo builder who wants to try `analyze` or `propose` (#68, #70) finds out only partway through a run that their `claude` CLI is missing, too broken to start, or unusable because they are in CI. Proposed: a new command, `invariantly doctor`, finds `claude` on `PATH`, runs `claude --version` with no input and a timeout, and reports whether the Claude CLI starts. It exits `0` when the version probe succeeds and `2` on probe or environment errors. It never opens the CLI's configuration or credential files, never checks or starts a sign-in, makes no model call, and installs nothing. One new rule (INV-11) makes that credential boundary a tested promise of this repository.
 
 ## 📝 Resolved assumptions (autonomous defaults)
 
@@ -14,8 +14,8 @@ The spec was written unattended (`om-auto-write-spec`); each answer below is a d
 |---|---|---|---|---|
 | Q1 | Which files and commands may `doctor` touch to detect the CLI? | Only `stat` and `access(X_OK)` on each `PATH` entry's `claude` candidate, then one `execFile` of the resolved absolute path with the single argument `--version`, no shell, `stdin` ignored, a 10 s timeout and the caller's environment passed through with nothing added. `doctor` opens, reads or copies **no file at all**; in particular nothing in the CLI's configuration and credential locations (`~/.claude/.credentials.json`, `~/.claude.json`, other files under `~/.claude/`, the macOS Keychain). The only exception is the binary itself: if the user's `PATH` names a directory under `~/.claude/` (the legacy local install, `~/.claude/local/claude`), `doctor` may `stat` and run that one file. | Smallest surface that answers "can it start, and which version"; `--version` is the provider's own documented health check ("A working installation prints a version number such as `2.1.211 (Claude Code)`", code.claude.com/docs/en/setup). | reversible |
 | Q2 | Does `doctor` check that the user is signed in? | No. It prints "sign-in: not checked" and leaves sign-in errors to the runner (#69), which sees them when the agent actually runs. `claude auth status` (exit `0` when signed in, `1` otherwise, per the CLI reference) was considered and deferred. | Checking sign-in means running an authentication command, the step nearest to the credential boundary this story exists to protect; a later story can add it with its output discarded and only the exit code read. | reversible |
-| Q3 | Is invoking the user's subscription-backed CLI from a third-party tool within the provider's terms? | Split. `doctor` is within the terms regardless of the answer: it makes no model call, starts no session and handles no credential. Whether the runner (#69) may drive a subscription-signed-in `claude` for `analyze`/`propose` is **not settled by this spec**; it stays A05 and must be confirmed by the owner before #69 merges. `doctor` never states that such use is permitted. | The provider's legal page (code.claude.com/docs/en/legal-and-compliance, read 2026-12-10) says subscription OAuth "is designed to support ordinary use of Claude Code and other native Anthropic applications" and that "Developers building products or services that interact with Claude's capabilities… should use API key authentication", while it also does not prevent "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription". It has no rule for a tool running the user's binary as a subprocess. An unattended run cannot decide a provider-terms question. | ⚠ NEEDS HUMAN CONFIRMATION |
-| Q4 | What counts as CI? | `CI` set to any non-empty value other than `false` or `0` (case-insensitive). | GitHub Actions, GitLab CI and most hosted runners set `CI=true`; the brief's R02/R03 boundary is "CI", not one vendor. | reversible |
+| Q3 | Is invoking the user's subscription-backed CLI from a third-party tool within the provider's terms? | Split. `doctor` is within the terms regardless of the answer: it makes no model call, starts no session and handles no credential. Whether the runner (#69) may drive a subscription-signed-in `claude` for `analyze`/`propose` is **not settled by this spec**; it stays A05 and must be confirmed by the owner before #69 merges. The owner confirmed that A05 gates only #69. `doctor` never states that such use is permitted. | The provider's legal page (code.claude.com/docs/en/legal-and-compliance, read 2026-12-10) says subscription OAuth "is designed to support ordinary use of Claude Code and other native Anthropic applications" and that "Developers building products or services that interact with Claude's capabilities… should use API key authentication", while it also does not prevent "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription". It has no rule for a tool running the user's binary as a subprocess. An unattended run cannot decide a provider-terms question. | Open for #69 |
+| Q4 | What counts as CI? | `CI` set to any non-empty value other than `false` or `0` (case-insensitive). Only the `CI` variable is checked. Custom CI runners must set `CI=true`. | One documented signal applies across CI providers. | Owner confirmed |
 | Q5 | Exit code when `claude` is found but `--version` fails, times out or prints nothing? | `2`, with the reason. `doctor` leaves `1` unused. | The #66 answer puts environment problems (CLI missing, `CI=true`, timeout) under `2`; a broken install is the same class. Keeping `1` free lets a later sign-in check use it without changing an existing meaning. | reversible |
 | Q6 | A minimum `claude` version? | None in this story. `doctor` prints the version line as reported. | The flags the runner needs are chosen in #69; a minimum without them would be a guess. #69 may add one. | reversible |
 | Q7 | `--json` for `doctor`? | Not in this story; `doctor --json` is a usage error (exit `2`). | Every `--json` shape is a protected surface (`BACKWARD_COMPATIBILITY.md` §3); adding one later is compatible, removing one is not. | reversible |
@@ -34,15 +34,15 @@ The spec was written unattended (`om-auto-write-spec`); each answer below is a d
 `invariantly doctor` takes no file and no flag besides `--help`/`--version`. It runs these checks in order and stops at the first that decides the result:
 
 1. **Platform.** On `win32` it prints the unsupported-platform line and exits `2` (Q8).
-2. **CI.** If `CI` is set (Q4) it prints that agent commands do not run in CI and that `invariantly check` is the CI command, and exits `2`. It does not look `claude` up and does not start it.
-3. **Locate.** It splits `PATH` on `:` and, for each non-empty entry, calls `stat` and `access(…, X_OK)` on `<entry>/claude`. The first regular file the current user may execute wins. Empty entries and relative entries are skipped (a relative `PATH` entry would make the result depend on the working directory, which is often a repository the user does not fully trust). No file is opened. Nothing found → prints "missing", the provider's install page `https://code.claude.com/docs/en/setup`, and "invariantly does not download or install it", and exits `2`.
-4. **Start.** It runs the resolved absolute path with `execFile(path, ["--version"], { shell: false, stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 64 KiB, env: process.env })`. Output beyond the buffer, a non-zero exit, a signal, a timeout or an empty first line → prints "found but not usable" with the reason (and the first stderr line, cleaned as below) and exits `2`.
+2. **CI.** If the `CI` variable indicates CI (Q4) it prints that agent commands do not run in CI and that `invariantly check` is the CI command, and exits `2`. It does not look `claude` up and does not start it.
+3. **Locate.** It splits `PATH` on `:` and, for each non-empty entry, calls `stat` and `access(…, X_OK)` on `<entry>/claude`. The first regular file the current user may execute wins. Empty entries and relative entries are skipped (a relative `PATH` entry would make the result depend on the working directory, which is often a repository the user does not fully trust). Absolute entries are trusted, including entries inside the current repository. No file is opened during lookup. Nothing found → prints "missing", the provider's install page `https://code.claude.com/docs/en/setup`, and "invariantly does not download or install it", and exits `2`.
+4. **Start.** It runs the resolved absolute path with `execFile(path, ["--version"], { shell: false, stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 64 KiB, env: process.env })`. Output beyond the buffer, a non-zero exit, a signal, a timeout or an empty first line → prints "found but not usable" with a reason generated by invariantly and a shell-quoted command for rerunning the probe locally, then exits `2`. Child stderr and raw subprocess error messages are never printed.
 5. **Report.** It prints the first stdout line, trimmed, with control characters removed and cut to 100 characters, the resolved path, and `sign-in: not checked` (Q2). Exit `0`.
 
 Human output, success to stdout and failure to stderr, as `check` does today:
 
 ```text
-✔ claude runner: available — 2.1.211 (Claude Code) at /usr/local/bin/claude
+✔ Claude CLI starts — 2.1.211 (Claude Code) at /usr/local/bin/claude
   sign-in: not checked; invariantly never reads agent credentials
 ```
 
@@ -70,12 +70,12 @@ The message wording is not a contract (`BACKWARD_COMPATIBILITY.md` §3); the exi
 
 ### Capability: doctor
 
-#### ADDED Requirement: Runner available
-The system SHALL report the `claude` runner as available, with the first line `claude --version` prints and the path it ran, and exit `0`, when an executable `claude` is found on `PATH` and `claude --version` exits `0` with non-empty output within 10 s.
+#### ADDED Requirement: Claude CLI starts
+The system SHALL report that the Claude CLI starts, with the first line `claude --version` prints and the path it ran, and exit `0`, when an executable `claude` is found on `PATH` and `claude --version` exits `0` with non-empty output within 10 s.
 
 ##### Scenario: CLI found
 - WHEN `claude` is on `PATH`, `CI` is unset and `invariantly doctor` runs
-- THEN stdout reports the runner as available with the version line and the path, says sign-in was not checked, and the exit code is `0`
+- THEN stdout reports that the Claude CLI starts with the version line and the path, says sign-in was not checked, and the exit code is `0`
 
 #### ADDED Requirement: Runner missing
 The system SHALL report the runner as missing, name the provider's install page, state that it installs nothing, download and install nothing, and exit `2` when no executable `claude` is found on `PATH`.
@@ -89,11 +89,11 @@ The system SHALL report the runner as missing, name the provider's install page,
 - THEN it is not used and the runner is reported missing
 
 #### ADDED Requirement: Runner not usable
-The system SHALL report the runner as found but not usable, with the reason, and exit `2` when `claude --version` exits non-zero, is killed, does not finish within 10 s, or prints no version line.
+The system SHALL report the runner as found but not usable, give a reason generated by invariantly and a shell-quoted command for rerunning the probe locally, and exit `2` when `claude --version` exits non-zero, is killed, does not finish within 10 s, or prints no version line.
 
 ##### Scenario: Version fails
 - WHEN the `claude` on `PATH` exits `1`, or exits `0` with empty stdout
-- THEN stderr reports the runner as found but not usable with the reason, and the exit code is `2`
+- THEN stderr reports the runner as found but not usable with the reason and the command to rerun, omits child stderr, and the exit code is `2`
 
 ##### Scenario: Version hangs
 - WHEN the `claude` on `PATH` does not exit within 10 s
@@ -119,7 +119,7 @@ The system SHALL NOT open, read, print or copy any file in the agent CLI's confi
 
 ##### Scenario: Legacy local install on PATH
 - WHEN `PATH` holds `$HOME/.claude/local` with a fake `claude` in it, next to the sentinel files
-- THEN `doctor` reports the runner as available, its only file-system calls under `$HOME/.claude` are `stat`/`access` on `$HOME/.claude/local/claude`, and the sentinel files appear nowhere in the trace
+- THEN `doctor` reports that the Claude CLI starts, its only file-system calls under `$HOME/.claude` are `stat`/`access` on `$HOME/.claude/local/claude`, and the sentinel files appear nowhere in the trace
 
 Frozen by: none — new capability; INV-11's tests freeze it from the first commit.
 
@@ -151,7 +151,7 @@ New command, compatible under `BACKWARD_COMPATIBILITY.md` §4 ("new commands or 
 
 | Invocation | Exit |
 |---|---|
-| `invariantly doctor` — runner available | `0` |
+| `invariantly doctor` — Claude CLI starts | `0` |
 | `invariantly doctor` — runner missing, not usable, `CI` set, or native Windows | `2` |
 | `invariantly doctor <anything>`, `doctor --json`, `doctor --base <ref>` | `2` (usage) |
 
@@ -179,16 +179,16 @@ The inherited environment is passed to the user's own CLI unchanged, as the user
 - **`PATH` unset or empty** → "missing", exit `2`.
 - **A directory or a non-executable file named `claude`** on an earlier `PATH` entry → skipped; the search continues.
 - **A symlink** (`~/.local/bin/claude` → the versioned install) → `stat` follows it; the printed path is the `PATH` entry, not the target.
-- **`claude --version` writes to stderr only, or prints a banner first** → the first non-empty stdout line is used; empty stdout → "not usable".
+- **`claude --version` writes to stderr only, or prints a banner first** → the first stdout line is used. A missing or empty first line after cleaning → "not usable".
 - **The CLI tries to auto-update or reach the network on `--version`** → that is the CLI's own behaviour; the 10 s timeout bounds it and `doctor` reports a timeout. `doctor` sets no environment variable to change it (D10: the unmodified CLI).
-- **A malicious `claude` earlier on `PATH`** → `doctor` would run it, as the user's shell would. Relative entries are skipped so that a repository's own `./claude` or `node_modules/.bin/claude` is never run from inside the repository. Absolute entries are the user's choice.
+- **A malicious `claude` earlier on `PATH`** → `doctor` would run it, as the user's shell would. Relative entries are skipped. The owner confirmed that absolute entries are trusted, including entries inside the current repository and symlinks reached through those entries.
 - **Huge output** → capped at 64 KiB by `maxBuffer`; exceeding it is "not usable".
 - **Terminal escape sequences in the version line** → control characters are stripped before printing.
 - **`stdin`** is ignored, so a CLI that would prompt (first-run sign-in, trust dialog) cannot block or receive input; it gets EOF, and a hang ends at the timeout.
 
 ## 📝 Risks & Impact Review
 
-- **Provider terms (A05, Q3, ⚠).** `doctor` itself makes no model call. The question that matters is whether the runner may drive a subscription-signed-in CLI; the provider's page tells "developers building products or services" to use API keys and describes subscription login as meant for native Anthropic applications, but it does not address a tool that runs the user's own unmodified binary. If the owner's reading is that this is not allowed, D16 (only the `claude` runner in 0.1) needs revisiting before #69, and `doctor` would gain an API-key check in 0.2. This spec's PR stays draft until the owner records a decision.
+- **Provider terms (A05, Q3, ⚠).** `doctor` itself makes no model call. The question that matters is whether the runner may drive a subscription-signed-in CLI; the provider's page tells "developers building products or services" to use API keys and describes subscription login as meant for native Anthropic applications, but it does not address a tool that runs the user's own unmodified binary. If the owner's reading is that this is not allowed, D16 (only the `claude` runner in 0.1) needs revisiting before #69, and `doctor` would gain an API-key check in 0.2. The owner confirmed that A05 gates only #69. The `doctor` spec can proceed to review while A05 is open.
 - **New exit-code surface.** `doctor`'s `0`/`2` become a protected surface once released. Q5 keeps `1` free, so adding a sign-in check later does not change an existing meaning.
 - **New contract path and rule.** INV-11 and the `contract_paths` entry make the implementation PR a `contract-change` needing maintainer approval (AGENTS.md, Ask First). Retiring INV-11 later is allowed; reusing its id is not.
 - **Test fidelity.** The file-open trace patches Node's `fs` in the `invariantly` process; it does not see native code or the child process. The child is a test fake, so this is the boundary INV-11 promises (invariantly's own process), not the real CLI's behaviour.
@@ -212,5 +212,5 @@ Phase 1 — `invariantly doctor` with its credential rule (one `contract-change`
 2. **CLI wiring.** `index.ts`: the `doctor` command, usage errors, `printDoctor`, exit mapping, `--help` text. CLI tests in `packages/cli/test/cli.test.ts` run the built `dist/` with a temp `PATH` holding a fake `claude` script (prints `2.1.211 (Claude Code)`; a variant exits `1`; a variant sleeps) and assert output and exit codes for #67's acceptance criteria 1 (CLI found), 2 (CLI missing) and 4 (`CI=true`). `pnpm test` green.
 3. **Credential boundary test.** Add `packages/cli/test/fixtures/fs-trace.mjs`, a preload (`node --import`) that wraps `fs`/`fs/promises` open, read, copy, `stat` and `access` calls and appends each call kind and path to a trace file. Add tests named `[INV-11] …`: (a) run `dist/index.js doctor` with `HOME` set to a temp directory holding sentinel `.claude/.credentials.json` and `.claude.json`, assert no traced path under them and no sentinel in stdout/stderr; (b) the fake `claude` records its `argv`, assert it is exactly `["--version"]`; (c) the fake also records its environment, assert it equals the parent's; (d) with `CI=true`, assert the fake was never started; (e) the legacy-local-install scenario; (f) an import test that `doctor.ts` imports only `node:fs/promises`, `node:child_process` and `node:path`, and contains no `homedir`, `.claude` or `keychain` reference. Commit a negative control as an ordinary test: a fixture script that reads the sentinel through each wrapped API (`fs.readFileSync`, `fs.promises.readFile`, `fs.copyFileSync`, `fs.openSync`) run under the same preload, which must show up in the trace — so a trace that stops seeing reads fails the suite instead of passing silently.
 4. **Rule and contract path.** Add INV-11 (next unused id) to `invariants.yaml` and `packages/cli/src/doctor.ts` to `contract_paths`. `pnpm run validate` and `pnpm run check` green.
-5. **Docs.** README Usage (`doctor`, its exit codes, "installs nothing, reads no credentials"), `BACKWARD_COMPATIBILITY.md` §2 and §4, and one line in `SECURITY.md`'s threat model on what `doctor` runs. Full validation commands green.
+5. **Docs.** README Usage (`doctor`, its exit codes, "installs nothing, reads no credentials"), `BACKWARD_COMPATIBILITY.md` §2 and §4, custom CI guidance (`CI=true`), and one line in `SECURITY.md`'s threat model on what `doctor` runs. Full validation commands green.
 6. **Archive the Delta** into `.ai/specs/capabilities/doctor.md` (capability file shape, `Source:` this spec).
