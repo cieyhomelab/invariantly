@@ -13,7 +13,7 @@ invariantly turns the promises an application makes ("an order is never shipped 
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format and checks that every rule has a vitest or pytest test. Repository analysis with agents, test generation, the CI checker and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, and reports whether the Claude CLI that agent commands will use starts. Repository analysis with agents, test generation, the CI checker and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -60,6 +60,23 @@ With `--base <ref>`, `check` also compares the merge base of `<ref>` and `HEAD` 
 - `skip-added`: a guarding test was newly skipped.
 
 The result is advisory: it never changes the exit code. This is an interim setting while the maintainers pilot the tool: a contract change, for any of the reasons above, is reported but does not stop the check, while a rule without an active test does (exit `1`); whether a contract change should stop the check will be reviewed after the first pilot month. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
+
+### Check that the Claude CLI starts
+
+```bash
+npx @invariantly/cli doctor
+```
+
+The planned agent commands (`analyze`, `propose`) will run the `claude` CLI you installed and signed in to yourself. `doctor` tells you up front whether that CLI is there and starts: it looks for an executable `claude` in the absolute entries of your `PATH` (relative entries such as `.` are skipped), runs it once as `claude --version` with no input and a 10-second timeout, and prints the version line and the path it ran:
+
+```text
+✔ Claude CLI starts — 2.1.211 (Claude Code) at /usr/local/bin/claude
+  sign-in: not checked; invariantly never reads agent credentials
+```
+
+`doctor` does not check whether you are signed in, never opens the CLI's configuration or credential files, runs no other `claude` command, adds nothing to its environment or arguments, makes no model call and installs nothing (rule INV-11). If `claude` is missing it points to the install page, <https://code.claude.com/docs/en/setup>. Agent commands do not run in CI: when the `CI` variable is set to anything but empty, `false` or `0`, `doctor` stops before looking for `claude`; in CI, use `invariantly check`. If your CI runner does not set `CI` itself, set `CI=true`. Native Windows is not supported in this release; use macOS, Linux or WSL.
+
+Exit codes: `0` the Claude CLI starts, `2` usage error, `claude` missing or not usable (non-zero exit, timeout, no version line), `CI` set, or native Windows. `doctor` does not use `1` and takes no file and no `--json`.
 
 ## Run it in GitHub Actions
 

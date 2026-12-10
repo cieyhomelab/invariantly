@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { BaseRefError, compareWithBase, type BaseComparison } from "./base.js";
-import { checkFile, type CheckResult } from "./check.js";
-import { GitError } from "./git.js";
-import { validateFile, type Result } from "./validate.js";
+import type { BaseComparison } from "./base.js";
+import type { CheckResult } from "./check.js";
+import type { Result } from "./validate.js";
 
 const pkg = readJson<{ version: string }>("../package.json");
 const schema = readJson<object>("../schema/invariants.v0.schema.json");
@@ -22,6 +21,9 @@ Usage:
                                          <ref> and HEAD change a contract path, a rule, or remove
                                          or skip a guarding test. Advisory: never changes the exit
                                          code. Compares commits only; reads .git, runs no git.
+  invariantly doctor                     Report whether the Claude CLI on PATH starts (runs only
+                                         \`claude --version\`; reads no agent credentials, checks no
+                                         sign-in, installs nothing, does not run in CI)
   invariantly --version
   invariantly --help
 
@@ -30,6 +32,7 @@ Exit codes:
   check     0 valid and every rule linked, 1 invalid registry, a rule without an active test
             or a marker naming an unknown rule, 2 usage or file error (with --base also an
             unknown ref, a missing merge base or a repository the reader cannot handle).
+  doctor    0 the Claude CLI starts, 2 usage error, CLI missing or not usable, CI set, or Windows.
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
@@ -61,10 +64,30 @@ async function main(argv: string[]): Promise<number> {
     console.log(HELP);
     return values.help ? 0 : 2;
   }
+  if (command === "doctor") {
+    if (positionals.length > 1 || values.json || values.base !== undefined) {
+      console.error(`doctor takes no file, --json or --base\n\n${HELP}`);
+      return 2;
+    }
+    // Loaded only for `doctor`, so `check` and `validate` never load a process module (INV-06).
+    const { diagnose, realProbe, report } = await import("./doctor.js");
+    const { exitCode, stdout, stderr } = report(await diagnose(process.env, realProbe()));
+    for (const line of stdout) console.log(line);
+    for (const line of stderr) console.error(line);
+    return exitCode;
+  }
   if ((command !== "validate" && command !== "check") || extra.length > 0) {
     console.error(`Unknown command or extra arguments: ${positionals.join(" ")}\n\n${HELP}`);
     return 2;
   }
+
+  // Loaded here, not at startup, so `doctor` opens no file outside the package (INV-11).
+  const [{ BaseRefError, compareWithBase }, { checkFile }, { GitError }, { validateFile }] = await Promise.all([
+    import("./base.js"),
+    import("./check.js"),
+    import("./git.js"),
+    import("./validate.js"),
+  ]);
 
   const ref = values.base;
   if (ref !== undefined && (command !== "check" || ref === "" || ref.startsWith("-"))) {

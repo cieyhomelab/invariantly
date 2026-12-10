@@ -22,6 +22,7 @@ The contract paths are:
 - `packages/cli/src/check.ts`
 - `packages/cli/src/git.ts`
 - `packages/cli/src/base.ts`
+- `packages/cli/src/doctor.ts`
 - `action.yml`
 - `action/**`
 - `.ai/agentic.config.json`
@@ -55,7 +56,7 @@ All but the last come from `contract_paths` in `invariants.yaml`; the pipeline c
 ### Check (`packages/cli/src/check.ts`)
 
 - `check` only reads: no write, rename, delete or temp file, and it never imports, evaluates or runs the test files it scans. Any of these is a **blocker** (INV-05).
-- No network call, no child process, no AI call (INV-06). A new import in `check.ts`, `index.ts` or `validate.ts` must stay inside the allowlist in the `[INV-06]` test; widening it needs a `contract-change`.
+- No network call, no child process, no AI call (INV-06). A new import in `check.ts`, `index.ts` or `validate.ts` must stay inside the allowlist in the `[INV-06]` test; widening it needs a `contract-change`. The one exception is `./doctor.js` (`doctor` starts `claude --version`): `index.ts` may load it only through a single `import("./doctor.js")` inside the `doctor` branch, and the `[INV-06]` runtime test proves `check` and `validate` never resolve it.
 - A skipped or todo test (`.skip`, `.todo`, `xit`, a test without a body, any test inside a skipped `describe`) never counts as guarding a rule, and every problem is reported in one run (INV-07).
 
 ### CLI (`packages/cli/src/index.ts`)
