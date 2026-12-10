@@ -2,8 +2,11 @@
 // Wraps the public `fs` and `fs/promises` calls that open, read, copy, stat, access
 // or list a path, or write, move or delete one (kind "write"), and appends one JSON
 // line `{ kind, call, path, dest? }` per call to the file named by INVARIANTLY_FS_TRACE.
+// It also records every child process the traced process starts, as
+// `{ kind: "spawn", call, path, args }`.
 // It sees the traced process only: not native code, not Node's internal module
 // loader, not child processes.
+import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { resolve } from "node:path";
@@ -59,6 +62,15 @@ const wrap = (target, calls) => {
     }
   }
 };
+
+for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+  const original = childProcess[name];
+  childProcess[name] = function traced(...args) {
+    const entry = { kind: "spawn", call: name, path: String(args[0]), args: Array.isArray(args[1]) ? args[1].map(String) : [] };
+    fs.writeSync(traceFd, `${JSON.stringify(entry)}\n`);
+    return original.apply(this, args);
+  };
+}
 
 wrap(fs, CALLS);
 wrap(fs.promises, PROMISE_CALLS);

@@ -707,6 +707,14 @@ describe("check is read-only and offline", () => {
     const dynamic = [...index.matchAll(/\bimport\s*\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
     expect(dynamic.length).toBe([...index.matchAll(/\bimport\s*\(/g)].length);
     for (const spec of dynamic) expect([...allowed, "./doctor.js"], `index.ts imports ${spec}`).toContain(spec);
+    // ./doctor.js is imported exactly once, and only inside the `doctor` branch.
+    const doctorImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/doctor\.js"\s*\)/g)];
+    expect(doctorImports).toHaveLength(1);
+    const branch = index.indexOf(`if (command === "doctor") {`);
+    expect(branch).toBeGreaterThan(-1);
+    const branchEnd = index.indexOf("\n  }\n", branch);
+    expect(doctorImports[0].index).toBeGreaterThan(branch);
+    expect(doctorImports[0].index).toBeLessThan(branchEnd);
     expect(index).not.toMatch(/\brequire\s*\(|\beval\s*\(|new Function/);
   });
 
@@ -715,22 +723,37 @@ describe("check is read-only and offline", () => {
     const preload = fileURLToPath(new URL("./fixtures/import-trace.mjs", import.meta.url));
     const registryFile = fileURLToPath(new URL("../../../invariants.yaml", import.meta.url));
     const forbidden = /^node:(child_process|net|http|https|http2|tls|dgram|dns|cluster|worker_threads|inspector)(\/|$)/;
-    const resolved = (...args: string[]) => {
+    const resolved = (args: string[], extraEnv: Record<string, string> = {}) => {
       const trace = join(mkdtempSync(join(tmpdir(), "invariantly-imports-")), "imports.jsonl");
       writeFileSync(trace, "");
       const { CI: _ci, ...env } = process.env;
-      const r = spawnSync(process.execPath, ["--import", preload, bin, ...args], { encoding: "utf8", env: { ...env, INVARIANTLY_IMPORT_TRACE: trace } });
+      const r = spawnSync(process.execPath, ["--import", preload, bin, ...args], { encoding: "utf8", env: { ...env, ...extraEnv, INVARIANTLY_IMPORT_TRACE: trace } });
       const urls = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { url: string }).url);
       return { status: r.status, urls };
     };
-    for (const args of [["check", registryFile], ["check", registryFile, "--base", "HEAD"], ["validate", registryFile]]) {
-      const { status, urls } = resolved(...args);
-      expect(status, args.join(" ")).toBe(0);
+    const invalid = join(mkdtempSync(join(tmpdir(), "invariantly-invalid-")), "invariants.yaml");
+    writeFileSync(invalid, "version: 0\nrules:\n  - id: INV-01\n");
+    const cases: [string[], number][] = [
+      [["check", registryFile], 0],
+      [["check", registryFile, "--json"], 0],
+      [["check", registryFile, "--base", "HEAD"], 0],
+      [["check", invalid], 1],
+      [["check", "/nonexistent/invariants.yaml"], 2],
+      [["check", registryFile, "--base", "no-such-ref"], 2],
+      [["validate", registryFile], 0],
+      [["validate", invalid, "--json"], 1],
+    ];
+    for (const [args, expected] of cases) {
+      const { status, urls } = resolved(args);
+      expect(status, args.join(" ")).toBe(expected);
       expect(urls.length, args.join(" ")).toBeGreaterThan(0);
       expect(urls.filter((url) => forbidden.test(url) || url.endsWith("/dist/doctor.js")), args.join(" ")).toEqual([]);
     }
     // Control: the trace does see a process module when one is loaded.
-    expect(resolved("doctor").urls).toContain("node:child_process");
+    // Control: the trace does see a process module when one is loaded. PATH is an
+    // empty directory, so no real `claude` on this machine is started.
+    const emptyPath = mkdtempSync(join(tmpdir(), "invariantly-empty-path-"));
+    expect(resolved(["doctor"], { PATH: emptyPath }).urls).toContain("node:child_process");
   });
 });
 

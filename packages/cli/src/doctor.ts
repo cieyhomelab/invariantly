@@ -92,7 +92,7 @@ export function report(result: DoctorResult): { exitCode: 0 | 2; stdout: string[
     case "available":
       return {
         exitCode: 0,
-        stdout: [`✔ Claude CLI starts — ${result.version} at ${result.path}`, "  sign-in: not checked; invariantly never reads agent credentials"],
+        stdout: [`✔ Claude CLI starts — ${result.version} at ${stripControl(result.path ?? "")}`, "  sign-in: not checked; invariantly never reads agent credentials"],
         stderr: [],
       };
     case "missing":
@@ -104,7 +104,7 @@ export function report(result: DoctorResult): { exitCode: 0 | 2; stdout: string[
     case "unusable":
       return fail(
         `✖ claude runner: found but not usable — ${result.reason}`,
-        `  at ${result.path}`,
+        `  at ${stripControl(result.path ?? "")}`,
         `  Run it yourself to see why: ${rerunCommand(result.path ?? "claude")}`,
       );
     case "ci":
@@ -142,6 +142,9 @@ export function realProbe(options: { timeoutMs?: number } = {}): Probe {
           },
         );
         // No input: a CLI that would prompt gets EOF at once instead of waiting.
+        // The timeout kills the CLI process itself; a process it started in the
+        // background is not killed and, while it holds stdout open, delays the result
+        // up to the timeout.
         child.stdin?.end();
       });
     },

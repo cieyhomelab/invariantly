@@ -15,7 +15,7 @@ const bin = join(pkgDir, "dist", "index.js");
 const preload = join(pkgDir, "test", "fixtures", "fs-trace.mjs");
 const SENTINEL = "SENTINEL-c0ffee-do-not-read";
 
-interface TraceEntry { kind: "open" | "read" | "copy" | "stat" | "access" | "write"; call: string; path: string; dest?: string }
+interface TraceEntry { kind: "open" | "read" | "copy" | "stat" | "access" | "write" | "spawn"; call: string; path: string; dest?: string; args?: string[] }
 
 const inside = (root: string, path: string) => {
   const rel = relative(root, path);
@@ -88,9 +88,11 @@ describe("doctor credential boundary", () => {
   it("[INV-11] starts claude with exactly --version and the caller's environment unchanged", () => {
     const { home } = sentinelHome();
     const bindir = realpathSync(mkdtempSync(join(tmpdir(), "invariantly-bin-")));
-    const { record } = fakeClaude(bindir);
+    const { path, record } = fakeClaude(bindir);
     const r = traced({ HOME: home, PATH: bindir, SOME_USER_VAR: "kept as is" }, bin, "doctor");
     expect(r.status).toBe(0);
+    // Exactly one child process: the resolved claude, with exactly --version.
+    expect(r.entries.filter((e) => e.kind === "spawn")).toEqual([{ kind: "spawn", call: "execFile", path, args: ["--version"] }]);
     const run = JSON.parse(readFileSync(record, "utf8")) as { argv: string[]; env: Record<string, string> };
     expect(run.argv).toEqual(["--version"]);
     expect(run.env).toEqual(r.env);
@@ -103,6 +105,7 @@ describe("doctor credential boundary", () => {
     const r = traced({ HOME: home, PATH: bindir, CI: "true" }, bin, "doctor");
     expect(r.status).toBe(2);
     expect(existsSync(record)).toBe(false);
+    expect(r.entries.filter((e) => e.kind === "spawn")).toEqual([]);
     expect(r.entries.filter((e) => e.kind === "stat" || e.kind === "access")).toEqual([]);
     expectContentAccessConfined(r.entries, agentLocations);
   });
@@ -115,8 +118,10 @@ describe("doctor credential boundary", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain(`✔ Claude CLI starts — 2.1.211 (Claude Code) at ${path}`);
     expect(JSON.parse(readFileSync(record, "utf8")).argv).toEqual(["--version"]);
+    expect(r.entries.filter((e) => e.kind === "spawn")).toEqual([{ kind: "spawn", call: "execFile", path, args: ["--version"] }]);
     expectContentAccessConfined(r.entries, agentLocations);
-    const underClaude = r.entries.filter((e) => inside(join(home, ".claude"), e.path) || e.path === join(home, ".claude.json"));
+    // Its single spawn is asserted above; every file-system call under ~/.claude is a stat or access of it.
+    const underClaude = r.entries.filter((e) => e.kind !== "spawn" && (inside(join(home, ".claude"), e.path) || e.path === join(home, ".claude.json")));
     expect(underClaude.length).toBeGreaterThan(0);
     for (const e of underClaude) {
       expect(["stat", "access"]).toContain(e.kind);
@@ -138,7 +143,7 @@ describe("doctor credential boundary", () => {
 // API, so a preload that silently stopped tracing fails here instead of letting the
 // [INV-11] tests pass on an empty trace.
 describe("fs-trace preload", () => {
-  it("records reads, opens and copies of a credential file", () => {
+  it("records reads, opens and copies of a credential file, and child processes", () => {
     const { home } = sentinelHome();
     const credentials = join(home, ".claude", ".credentials.json");
     const copy = join(home, "copy.json");
@@ -152,6 +157,8 @@ await readFile(target, "utf8");
 await fs.promises.readFile(target, "utf8");
 copyFileSync(target, ${JSON.stringify(copy)});
 openSync(target, "r");
+const { execFileSync } = await import("node:child_process");
+execFileSync("/bin/cat", [target]);
 `);
     const r = traced({ HOME: home }, script);
     expect(r.status).toBe(0);
@@ -159,5 +166,6 @@ openSync(target, "r");
     expect(calls).toEqual(expect.arrayContaining(["readFileSync", "readFile", "copyFileSync", "openSync"]));
     expect(calls.filter((c) => c === "readFile")).toHaveLength(2);
     expect(r.entries.find((e) => e.call === "copyFileSync")?.dest).toBe(copy);
+    expect(r.entries.filter((e) => e.kind === "spawn")).toEqual([{ kind: "spawn", call: "execFileSync", path: "/bin/cat", args: [credentials] }]);
   });
 });
