@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanVersionLine, diagnose, isCi, rerunCommand, type Probe, type VersionRun } from "../src/doctor.js";
+import { cleanVersionLine, diagnose, isCi, report, rerunCommand, type Probe, type VersionRun } from "../src/doctor.js";
 
 // A fake probe: `executables` are the paths that stat as executable files,
 // `version` is what running any of them returns. Every call is recorded.
@@ -123,5 +123,34 @@ describe("rerunCommand", () => {
     expect(rerunCommand("/opt/my tools/claude")).toBe("'/opt/my tools/claude' --version");
     expect(rerunCommand("/opt/it's/claude")).toBe(`'/opt/it'\\''s/claude' --version`);
     expect(rerunCommand("/x/$(rm -rf ~)/claude")).toBe("'/x/$(rm -rf ~)/claude' --version");
+  });
+});
+
+describe("report", () => {
+  it("exits 0 only when the CLI starts, printing to stdout", () => {
+    const ok = report({ status: "available", path: "/bin/claude", version: "2.1.211 (Claude Code)" });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stderr).toEqual([]);
+    expect(ok.stdout[0]).toBe("✔ Claude CLI starts — 2.1.211 (Claude Code) at /bin/claude");
+    expect(ok.stdout[1]).toContain("sign-in: not checked");
+  });
+
+  it("exits 2 for every other status, printing to stderr", () => {
+    for (const result of [
+      { status: "missing" as const },
+      { status: "unusable" as const, path: "/opt/my tools/claude", reason: "`--version` exited with code 1" },
+      { status: "ci" as const, ci: "true" },
+      { status: "unsupported-platform" as const },
+    ]) {
+      const out = report(result);
+      expect(out.exitCode, result.status).toBe(2);
+      expect(out.stdout, result.status).toEqual([]);
+      expect(out.stderr[0], result.status).toMatch(/^✖ claude runner: /);
+    }
+    expect(report({ status: "unusable", path: "/opt/my tools/claude", reason: "x" }).stderr[2]).toContain("'/opt/my tools/claude' --version");
+  });
+
+  it("strips control characters from the CI value it echoes", () => {
+    expect(report({ status: "ci", ci: "tr\x1b]0;x\x07ue" }).stderr[0]).toBe("✖ claude runner: not available in CI (CI=tr]0;xue)");
   });
 });
