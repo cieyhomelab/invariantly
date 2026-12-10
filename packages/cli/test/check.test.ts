@@ -749,7 +749,6 @@ describe("check is read-only and offline", () => {
       expect(urls.length, args.join(" ")).toBeGreaterThan(0);
       expect(urls.filter((url) => forbidden.test(url) || url.endsWith("/dist/doctor.js")), args.join(" ")).toEqual([]);
     }
-    // Control: the trace does see a process module when one is loaded.
     // Control: the trace does see a process module when one is loaded. PATH is an
     // empty directory, so no real `claude` on this machine is started.
     const emptyPath = mkdtempSync(join(tmpdir(), "invariantly-empty-path-"));
