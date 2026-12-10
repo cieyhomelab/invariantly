@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -696,8 +697,40 @@ describe("check is read-only and offline", () => {
     for (const name of ["base.ts", "check.ts", "git.ts", "index.ts", "validate.ts"]) {
       const text = source(name);
       for (const spec of imports(text)) expect(allowed, `${name} imports ${spec}`).toContain(spec);
-      expect(text, name).not.toMatch(/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bimport\s*\(/);
+      expect(text, name).not.toMatch(/\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b/);
+      if (name !== "index.ts") expect(text, name).not.toMatch(/\bimport\s*\(/);
     }
+    // index.ts loads its command modules lazily. Each dynamic import names one of the
+    // allowed modules, or `./doctor.js`, the only module that starts a process; it is
+    // loaded for `doctor` alone, which the runtime test below confirms.
+    const index = source("index.ts");
+    const dynamic = [...index.matchAll(/\bimport\s*\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
+    expect(dynamic.length).toBe([...index.matchAll(/\bimport\s*\(/g)].length);
+    for (const spec of dynamic) expect([...allowed, "./doctor.js"], `index.ts imports ${spec}`).toContain(spec);
+    expect(index).not.toMatch(/\brequire\s*\(|\beval\s*\(|new Function/);
+  });
+
+  it("[INV-06] running check or validate resolves no network or process module", () => {
+    const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+    const preload = fileURLToPath(new URL("./fixtures/import-trace.mjs", import.meta.url));
+    const registryFile = fileURLToPath(new URL("../../../invariants.yaml", import.meta.url));
+    const forbidden = /^node:(child_process|net|http|https|http2|tls|dgram|dns|cluster|worker_threads|inspector)(\/|$)/;
+    const resolved = (...args: string[]) => {
+      const trace = join(mkdtempSync(join(tmpdir(), "invariantly-imports-")), "imports.jsonl");
+      writeFileSync(trace, "");
+      const { CI: _ci, ...env } = process.env;
+      const r = spawnSync(process.execPath, ["--import", preload, bin, ...args], { encoding: "utf8", env: { ...env, INVARIANTLY_IMPORT_TRACE: trace } });
+      const urls = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { url: string }).url);
+      return { status: r.status, urls };
+    };
+    for (const args of [["check", registryFile], ["check", registryFile, "--base", "HEAD"], ["validate", registryFile]]) {
+      const { status, urls } = resolved(...args);
+      expect(status, args.join(" ")).toBe(0);
+      expect(urls.length, args.join(" ")).toBeGreaterThan(0);
+      expect(urls.filter((url) => forbidden.test(url) || url.endsWith("/dist/doctor.js")), args.join(" ")).toEqual([]);
+    }
+    // Control: the trace does see a process module when one is loaded.
+    expect(resolved("doctor").urls).toContain("node:child_process");
   });
 });
 

@@ -11,6 +11,8 @@ export const INSTALL_URL = "https://code.claude.com/docs/en/setup";
 export const VERSION_TIMEOUT_MS = 10_000;
 export const VERSION_MAX_BUFFER = 64 * 1024;
 const VERSION_LINE_MAX = 100;
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
+const stripControl = (text: string) => text.replace(CONTROL, "");
 
 export type DoctorStatus = "available" | "missing" | "unusable" | "ci" | "unsupported-platform";
 
@@ -72,7 +74,7 @@ export function cleanVersionLine(stdout: string): string {
   return first
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
-    .replace(/[\x00-\x1f\x7f-\x9f]/g, "")
+    .replace(CONTROL, "")
     .trim()
     .slice(0, VERSION_LINE_MAX);
 }
@@ -81,6 +83,38 @@ export function cleanVersionLine(stdout: string): string {
 export function rerunCommand(path: string): string {
   const quoted = /^[A-Za-z0-9_\/.,:@%+=-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
   return `${quoted} --version`;
+}
+
+/** Human output and exit code: `0` only when the CLI starts; success to stdout, the rest to stderr. */
+export function report(result: DoctorResult): { exitCode: 0 | 2; stdout: string[]; stderr: string[] } {
+  const fail = (...stderr: string[]) => ({ exitCode: 2 as const, stdout: [], stderr });
+  switch (result.status) {
+    case "available":
+      return {
+        exitCode: 0,
+        stdout: [`✔ Claude CLI starts — ${result.version} at ${result.path}`, "  sign-in: not checked; invariantly never reads agent credentials"],
+        stderr: [],
+      };
+    case "missing":
+      return fail(
+        "✖ claude runner: missing — no executable `claude` on PATH",
+        `  Install Claude Code yourself: ${INSTALL_URL}`,
+        "  invariantly does not download or install it.",
+      );
+    case "unusable":
+      return fail(
+        `✖ claude runner: found but not usable — ${result.reason}`,
+        `  at ${result.path}`,
+        `  Run it yourself to see why: ${rerunCommand(result.path ?? "claude")}`,
+      );
+    case "ci":
+      return fail(
+        `✖ claude runner: not available in CI (CI=${stripControl(result.ci ?? "")})`,
+        "  Agent commands run only on your machine. In CI, use `invariantly check`, which makes no AI call.",
+      );
+    case "unsupported-platform":
+      return fail("✖ claude runner: not supported on Windows in this release", "  Use macOS, Linux or WSL.");
+  }
 }
 
 export function realProbe(options: { timeoutMs?: number } = {}): Probe {

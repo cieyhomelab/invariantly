@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { BaseComparison } from "./base.js";
 import type { CheckResult } from "./check.js";
-import { diagnose, INSTALL_URL, realProbe, rerunCommand, type DoctorResult } from "./doctor.js";
 import type { Result } from "./validate.js";
 
 const pkg = readJson<{ version: string }>("../package.json");
@@ -70,7 +69,12 @@ async function main(argv: string[]): Promise<number> {
       console.error(`doctor takes no file, --json or --base\n\n${HELP}`);
       return 2;
     }
-    return printDoctor(await diagnose(process.env, realProbe()));
+    // Loaded only for `doctor`, so `check` and `validate` never load a process module (INV-06).
+    const { diagnose, realProbe, report } = await import("./doctor.js");
+    const { exitCode, stdout, stderr } = report(await diagnose(process.env, realProbe()));
+    for (const line of stdout) console.log(line);
+    for (const line of stderr) console.error(line);
+    return exitCode;
   }
   if ((command !== "validate" && command !== "check") || extra.length > 0) {
     console.error(`Unknown command or extra arguments: ${positionals.join(" ")}\n\n${HELP}`);
@@ -167,34 +171,6 @@ function printContractChange({ ref, contractChange, globs }: BaseComparison): vo
     const glob = globs.get(r.path);
     const detail = r.ruleId ?? (r.kind === "contract-path" && glob !== undefined ? `matches ${glob}` : "");
     console.log(`  ${r.kind.padEnd(width)}  ${r.path}${detail ? `  ${detail}` : ""}`);
-  }
-}
-
-/** Prints the doctor result; success to stdout, everything else to stderr. */
-function printDoctor(result: DoctorResult): number {
-  switch (result.status) {
-    case "available":
-      console.log(`✔ Claude CLI starts — ${result.version} at ${result.path}`);
-      console.log("  sign-in: not checked; invariantly never reads agent credentials");
-      return 0;
-    case "missing":
-      console.error("✖ claude runner: missing — no executable `claude` on PATH");
-      console.error(`  Install Claude Code yourself: ${INSTALL_URL}`);
-      console.error("  invariantly does not download or install it.");
-      return 2;
-    case "unusable":
-      console.error(`✖ claude runner: found but not usable — ${result.reason}`);
-      console.error(`  at ${result.path}`);
-      console.error(`  Run it yourself to see why: ${rerunCommand(result.path!)}`);
-      return 2;
-    case "ci":
-      console.error(`✖ claude runner: not available in CI (CI=${result.ci!.replace(/[\x00-\x1f\x7f-\x9f]/g, "")})`);
-      console.error("  Agent commands run only on your machine. In CI, use `invariantly check`, which makes no AI call.");
-      return 2;
-    case "unsupported-platform":
-      console.error("✖ claude runner: not supported on Windows in this release");
-      console.error("  Use macOS, Linux or WSL.");
-      return 2;
   }
 }
 
