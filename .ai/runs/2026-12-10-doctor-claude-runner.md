@@ -36,7 +36,7 @@ Ship `invariantly doctor`: it finds `claude` on `PATH`, runs `claude --version` 
 
 - Contract-change PR (new rule, new contract path): needs maintainer approval before merge.
 - The fs trace sees only the `invariantly` process's public `fs` calls, not native code or the child process (spec, Risks).
-- Module loading at startup reads dependency files from `node_modules`; the trace's allowed area must cover the installed package and its dependencies, and nothing else.
+- Module loading reads dependency files from `node_modules` (outside the package); `index.ts` therefore loads the validate/check modules only for those commands, so `doctor` opens files only in its package.
 
 ## Progress
 
