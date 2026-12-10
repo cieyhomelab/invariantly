@@ -32,13 +32,13 @@ Files: `schema/invariants.v0.schema.json`, `docs/format.md`, `invariants.yaml`.
 
 ### 2. CLI exit codes
 
-File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`) and INV-08 (`check`).
+File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`) and INV-08 (`check`); `doctor`'s codes are covered by its CLI tests.
 
-| Code | `validate` | `check` |
-|---|---|---|
-| `0` | the registry is valid (also `--version`, `--help`) | the registry is valid, every rule has an active test and every marker names a rule |
-| `1` | the registry is invalid | the registry is invalid, a rule has no active test, or a marker names an unknown rule |
-| `2` | usage error or file error (missing file, unknown command, bad flag, no command) | the same |
+| Code | `validate` | `check` | `doctor` |
+|---|---|---|---|
+| `0` | the registry is valid (also `--version`, `--help`) | the registry is valid, every rule has an active test and every marker names a rule | the Claude CLI starts (`claude --version` exits `0` with a version line within 10 s) |
+| `1` | the registry is invalid | the registry is invalid, a rule has no active test, or a marker names an unknown rule | not used (kept free for a later sign-in check) |
+| `2` | usage error or file error (missing file, unknown command, bad flag, no command) | the same | usage error (a file, `--json` or `--base`), or an environment error: `claude` missing or not usable, `CI` set, native Windows |
 
 - **Breaking:** changing any of these meanings, returning `0` for an invalid registry, or reusing `1`/`2` for a new condition.
 - **Compatible:** a new exit code for a genuinely new condition introduced by a new command, documented in the README and `--help`.
@@ -65,7 +65,7 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 
 ### 4. CLI commands and flags
 
-`invariantly validate [file] [--json]`, `invariantly check [file] [--json] [--base <ref>]`, `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`. `check` scans `*.test.*` / `*.spec.*` files and Python test files (`test_*.py`, `*_test.py`, plus any `python_files` configured for pytest) under the registry's directory; Python files under a `venv` or `site-packages` path segment are excluded, and that exclusion applies to Python files only; narrowing that set (fewer extensions, more skipped directories) is breaking, widening it is compatible. `--base <ref>` is accepted only by `check`; a contract change it reports never changes the exit code, and an unknown ref, a missing merge base or an unsupported repository exits `2`.
+`invariantly validate [file] [--json]`, `invariantly check [file] [--json] [--base <ref>]`, `invariantly doctor` (no file, no `--json`, no `--base`), `--version` / `-v`, `--help` / `-h`; the default file is `invariants.yaml`; the bin name is `invariantly`. `check` scans `*.test.*` / `*.spec.*` files and Python test files (`test_*.py`, `*_test.py`, plus any `python_files` configured for pytest) under the registry's directory; Python files under a `venv` or `site-packages` path segment are excluded, and that exclusion applies to Python files only; narrowing that set (fewer extensions, more skipped directories) is breaking, widening it is compatible. `--base <ref>` is accepted only by `check`; a contract change it reports never changes the exit code, and an unknown ref, a missing merge base or an unsupported repository exits `2`. `doctor` runs only `claude --version` from an absolute `PATH` entry and never runs when `CI` is set to anything but empty, `false` or `0` (INV-11 guards its credential boundary).
 
 - **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
 - **Compatible:** new commands or flags that leave existing invocations unchanged.
