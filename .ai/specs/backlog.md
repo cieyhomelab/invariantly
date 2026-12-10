@@ -2,8 +2,8 @@
 
 ## .ai/specs/product-brief.md
 Backlog source: .ai/specs/product-brief.md
-Last filed: 2026-12-05
-Filed in two runs on 2026-12-05: E01 as the research backlog (Problems and Target group rest on `[ASSUMPTION]`); E02 as the delivery backlog for D15 step 1 only, after the owner answered Q03–Q06 (D15–D18). D15 steps 2–4 are held until the A02 result (#11).
+Last filed: 2026-12-10
+Filed in three runs: on 2026-12-05, E01 as the research backlog (Problems and Target group rest on `[ASSUMPTION]`) and E02 as the delivery backlog for D15 step 1, after the owner answered Q03–Q06 (D15–D18); on 2026-12-10, E03 for D15 step 2 (`analyze`/`propose` with the `claude` runner), after the A02 results (#11, #53) and owner decision D30. D15 steps 3–4 (`generate`; panel and sandbox) stay held until the owner marks them ready (Q14 open).
 
 | Id | Issue | Title | Epic | Depends on | Adopted |
 |---|---|---|---|---|---|
@@ -20,8 +20,14 @@ Filed in two runs on 2026-12-05: E01 as the research backlog (Problems and Targe
 | E02-S03 | [#15](https://github.com/invariantly-dev/invariantly/issues/15) | check --base reports a contract-change and its reasons | #12 | E02-S01 (#13) | no |
 | E02-S04 | [#16](https://github.com/invariantly-dev/invariantly/issues/16) | A GitHub Action runs check on every pull request without AI | #12 | E02-S02 (#14), E02-S03 (#15) | no |
 | E02-S05 | [#17](https://github.com/invariantly-dev/invariantly/issues/17) | invariantly's own CI runs the check Action on its rules | #12 | E02-S04 (#16) | no |
+| E03 | [#66](https://github.com/invariantly-dev/invariantly/issues/66) | A draft registry from the repository (analyze and propose with the claude runner) | — | — | no |
+| E03-S01 | [#67](https://github.com/invariantly-dev/invariantly/issues/67) | A solo builder runs invariantly doctor and sees whether their claude CLI can be used | #66 | — | no |
+| E03-S02 | [#68](https://github.com/invariantly-dev/invariantly/issues/68) | A solo builder runs invariantly analyze and previews the candidate rules, each with a source, while the repository stays untouched | #66 | E03-S01 (#67) | no |
+| E03-S02-T01 | [#69](https://github.com/invariantly-dev/invariantly/issues/69) | The claude runner | #66 | E03-S01 (#67) | no |
+| E03-S03 | [#70](https://github.com/invariantly-dev/invariantly/issues/70) | A solo builder runs invariantly propose and gets a draft registry in invariants.proposed.yaml, which they complete and approve | #66 | E03-S02 (#68) | no |
 
 Notes:
 - E01-T02b (#32, research): Release gate R1 (Definition of Ready): agent-driven 0.1 features and public announcement wait for this item and Q02. Added on 2026-12-06 as the follow-up to E01-T02 (#8, closed: desk research completed in #33).
+- E03 (2026-12-10): owner answers recorded on #66 — exit codes 0/1/2, the `--json` shape, draft location `invariants.proposed.yaml` (no branch); `propose` runs the analysis itself and `analyze` is the same run without writing. E03-S01 (#67) needs a spec before code (credential and provider-terms boundary). Each story adds its own `[INV-NN]`-tested rules in a `contract-change` PR with maintainer approval.
 
-Reserved ids: E01, E01-T01 … E01-T05, E01-T02b, E02, E02-S01 … E02-S05. The next epic for this source is E03.
+Reserved ids: E01, E01-T01 … E01-T05, E01-T02b, E02, E02-S01 … E02-S05, E03, E03-S01 … E03-S03, E03-S02-T01. The next epic for this source is E04.
