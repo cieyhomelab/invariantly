@@ -8,6 +8,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 |---|---|---|
 | change validation behavior, error messages, duplicate-id or required-field checks | `packages/cli/src/validate.ts` | contract path; keep INV-01, INV-02, INV-03 green; never write to disk |
 | change how `check` finds tests, reads markers or reports | `packages/cli/src/check.ts` | contract path; keep INV-05..INV-08 green; read-only, never run scanned code, no network |
+| change `doctor` or how the agent CLI is found or started | `packages/cli/src/doctor.ts` | contract path; keep INV-11 green; `stat`/`access` lookup only, run only `claude --version`, never read agent credentials, never run in CI |
 | add a CLI command or flag, change exit codes or `--json` output | `packages/cli/src/index.ts` | exit codes 0/1/2 are a contract (INV-04); ask first |
 | change the registry format, add or rename a field | `schema/invariants.v0.schema.json`, `docs/format.md` | contract path; bump `version` for any change; update both files together |
 | add, edit or retire a rule of this repo | `invariants.yaml` | contract path; never reuse an id; link a `[INV-NN]` test |
@@ -20,7 +21,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 
 ## Always
 
-1. **MUST treat `invariants.yaml`, `schema/**`, `packages/cli/src/validate.ts`, `packages/cli/src/check.ts`, `packages/cli/src/git.ts`, `packages/cli/src/base.ts`, `action.yml` and `action/**` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
+1. **MUST treat `invariants.yaml`, `schema/**`, `packages/cli/src/validate.ts`, `packages/cli/src/check.ts`, `packages/cli/src/git.ts`, `packages/cli/src/base.ts`, `packages/cli/src/doctor.ts`, `action.yml` and `action/**` as contract paths** — they are listed under `contract_paths`; a change to any of them is a `contract-change` and needs a human review.
 2. **MUST name every test that guards a rule with its id in brackets**, e.g. `it("[INV-02] reports every missing required field", …)` — the planned `invariantly check` links tests to rules by this marker.
 3. **MUST keep `validateText` free of file-system access and `validateFile` read-only** — INV-03 promises that validation never writes, moves or deletes a file.
 4. **MUST return exit code `0` only for a valid registry, `1` for an invalid one, `2` for usage or file errors** — CI depends on it (INV-04); `check` also returns `1` for a rule without an active test or an unknown marker (INV-08).
@@ -85,6 +86,7 @@ packages/cli/
   src/index.ts               CLI: argument parsing, output, exit codes
   src/validate.ts            validation library (package export)
   src/check.ts               test-to-rule linking for `check` (not exported)
+  src/doctor.ts              Claude CLI lookup and `--version` probe for `doctor` (not exported)
   scripts/copy-assets.mjs    copies root files into the package at build
   test/                      vitest; cli.test.ts runs dist/index.js
   dist/, schema/ …           generated, gitignored

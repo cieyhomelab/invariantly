@@ -22,6 +22,7 @@ The contract paths are:
 - `packages/cli/src/check.ts`
 - `packages/cli/src/git.ts`
 - `packages/cli/src/base.ts`
+- `packages/cli/src/doctor.ts`
 - `action.yml`
 - `action/**`
 - `.ai/agentic.config.json`
