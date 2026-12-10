@@ -13,6 +13,8 @@ This is about **their last real case**, not about invariantly. Do not describe o
 ## Before you start
 
 - Check connection and recorder before starting.
+- Say the consent sentence (below) on the recording.
+- Ask questions 7–9 before describing the idea.
 
 ## Consent (say at the start)
 
