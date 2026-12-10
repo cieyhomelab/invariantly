@@ -32,19 +32,23 @@ Ship `invariantly doctor`: it finds `claude` on `PATH`, runs `claude --version` 
 
 ## Risks
 
+- Found during the gate: the `[INV-06]` import test also covers `index.ts` (the spec said it did not), and it banned any `import()` there. Decision: `index.ts` loads `doctor.js` (the only module that starts a process) lazily; the static test keeps every restriction and allows exactly one more dynamic import, `./doctor.js`; a new `[INV-06]` runtime test traces module resolution and proves `check`/`validate` resolve no network or process module. This changes a guarding test, so it needs the maintainer's explicit approval (AGENTS.md: never weaken an `[INV-NN]` test).
+
 - Contract-change PR (new rule, new contract path): needs maintainer approval before merge.
 - The fs trace sees only the `invariantly` process's public `fs` calls, not native code or the child process (spec, Risks).
 - Module loading at startup reads dependency files from `node_modules`; the trace's allowed area must cover the installed package and its dependencies, and nothing else.
 
 ## Progress
 
+PR: #75
+
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
 
 ### Phase 1: doctor command and credential rule
 
-- [ ] 1.1 Core doctor module and unit tests
-- [ ] 1.2 CLI wiring and CLI tests
-- [ ] 1.3 INV-11 credential boundary tests
-- [ ] 1.4 INV-11 rule and contract path
-- [ ] 1.5 Docs
-- [ ] 1.6 Archive the Delta
+- [x] 1.1 Core doctor module and unit tests — 708564f
+- [x] 1.2 CLI wiring and CLI tests — 25a89fb, 975fa04
+- [x] 1.3 INV-11 credential boundary tests — 91df65c
+- [x] 1.4 INV-11 rule and contract path — 318544c
+- [x] 1.5 Docs — 9bb4ffe, 34f500a
+- [x] 1.6 Archive the Delta — 53179a8
