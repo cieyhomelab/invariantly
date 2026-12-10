@@ -25,6 +25,11 @@
 
 - No further interview threshold is required for 0.1. Later accounts, including written answers, update the team assumption (A10) only.
 
+## Owner answers to the session report, 2026-12-10 (later the same day)
+
+- Q02: confirmed — it no longer holds R1 for the solo target (D29, Q16) and stays open as a question about adoption: the interviews show the behaviour, and nobody outside the project has yet described it as a problem they would adopt a tool for. It closes on evidence from first users after release.
+- A10 importance: low for 0.1 (teams are a later goal, D29); to be raised when the team goal becomes current.
+
 ## Unchanged
 
 - Building D15 step 2 still waits for #53 (D22).
