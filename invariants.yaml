@@ -77,6 +77,15 @@ rules:
     status: approved
     check: integration
     components: [action.yml, action/run.mjs]
+  # INV-11 guards the credential boundary of agent commands (issue #67, E03-S01);
+  # proposed with the `doctor` implementation PR and approved when it merges.
+  - id: INV-11
+    statement: "invariantly never opens, reads, prints or copies an agent CLI's credential or session files, never adds credentials to an agent CLI's environment or arguments, and never starts a sign-in of its own."
+    source: "Issue #67 (E03-S01); .ai/specs/2026-12-10-doctor-claude-runner.md; product brief D10, R02; SECURITY.md (Threat model)"
+    rationale: "A tool that touched agent credentials could leak a user's subscription session or breach the provider's terms; this boundary must hold for every agent command, starting with doctor."
+    status: approved
+    check: integration
+    components: [packages/cli/src/doctor.ts, packages/cli/src/index.ts]
 
 contract_paths:
   - invariants.yaml
@@ -85,5 +94,6 @@ contract_paths:
   - packages/cli/src/check.ts
   - packages/cli/src/git.ts
   - packages/cli/src/base.ts
+  - packages/cli/src/doctor.ts
   - action.yml
   - action/**
