@@ -117,14 +117,21 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   const links: TestLink[] = [];
   const unknownMarkers: TestLink[] = [];
   for (const rel of found.js) {
-    const source = await readFile(join(root, rel), "utf8");
-    for (const t of findTests(source)) {
-      if (t.kind === "test") {
-        for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
-      }
+    const scan = scanTests(await readFile(join(root, rel), "utf8"));
+    for (const t of scan.tests) {
       for (const id of t.ownMarkers) {
         if (!ids.has(id)) unknownMarkers.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
       }
+    }
+    // As for pytest: a file the scanner cannot tokenize supplies no coverage, only its unknown markers.
+    if (scan.fault) {
+      const { line, column, message } = scan.fault;
+      warn({ code: "lexical-fault", message: `${rel}:${line}:${column}: ${message}; this file supplies no coverage`, path: rel, line });
+      continue;
+    }
+    for (const t of scan.tests) {
+      if (t.kind !== "test") continue;
+      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
     }
   }
   for (const rel of pyFiles) {
@@ -275,7 +282,23 @@ const CLOSE: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 
 /** Finds every test and suite call in a test file. Never evaluates the source. */
 export function findTests(source: string): FoundTest[] {
-  const tokens = tokenize(source);
+  return scanTests(source).tests;
+}
+
+export interface JsScan {
+  /** Tests and suites read before the first lexical fault (all of them when there is none). */
+  tests: FoundTest[];
+  /** The first lexical fault; when set, the file supplies no coverage. */
+  fault?: LexicalFault;
+}
+
+/** Scans a vitest/jest test file: its tests and suites, and the first lexical fault, if any. */
+export function scanTests(source: string): JsScan {
+  const { tokens, fault } = tokenize(source);
+  return { tests: testsIn(tokens), fault };
+}
+
+function testsIn(tokens: Token[]): FoundTest[] {
   const found: FoundTest[] = [];
   type Frame = { close: string; active: boolean; markers: string[] };
   const stack: Frame[] = [{ close: "", active: true, markers: [] }];
@@ -350,53 +373,69 @@ function matchingParen(tokens: Token[], open: number): number {
   return -1;
 }
 
-/** Splits source into identifiers, string literals and punctuation; drops comments and whitespace. */
-function tokenize(src: string): Token[] {
+/**
+ * Splits source into identifiers, string literals and punctuation; drops comments and whitespace.
+ * Stops at the first lexical fault — an unterminated string or template literal, a closing
+ * bracket that matches no opener, or a bracket still open at the end — and returns the tokens
+ * read before it with the fault. A scan with a fault cannot be trusted to place markers.
+ */
+function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
   const tokens: Token[] = [];
-  const braces: ("{" | "${")[] = [];
-  const templates: Token[] = [];
+  // Open brackets, plus `${` for template substitutions, with where they were opened.
+  type Open = { value: string; line: number; column: number; template?: { tok: Token; line: number; column: number } };
+  const open: Open[] = [];
   let i = 0;
   let line = 1;
+  let lineStart = 0;
   const n = src.length;
-
-  const regexAllowed = (): boolean => {
-    const prev = tokens[tokens.length - 1];
-    if (!prev) return true;
-    if (prev.type === "str") return false;
-    if (prev.type === "id") return REGEX_AFTER.has(prev.value);
-    return prev.value !== ")" && prev.value !== "]" && prev.value !== "}";
+  const column = (at: number): number => at - lineStart + 1;
+  const newline = (at: number): void => {
+    line++;
+    lineStart = at + 1;
   };
 
-  // Reads template text into `tok` until the closing backtick or a `${`.
-  const scanTemplate = (tok: Token): void => {
+  // Token count when the last `${` opened: an expression starting there may be a regex.
+  let substitutionAt = -1;
+  const regexAllowed = (): boolean => {
+    const prev = tokens[tokens.length - 1];
+    if (!prev || substitutionAt === tokens.length) return true;
+    if (prev.type === "str") return false;
+    if (prev.type === "id") return REGEX_AFTER.has(prev.value);
+    // `</` opens a JSX closing tag (`</p>`, `</>`), not a regular expression.
+    return prev.value !== ")" && prev.value !== "]" && prev.value !== "}" && prev.value !== "<";
+  };
+
+  // Reads template text into `tok` until the closing backtick or a `${`; a fault at the end of input.
+  const scanTemplate = (template: { tok: Token; line: number; column: number }): LexicalFault | undefined => {
+    const { tok } = template;
     while (i < n) {
       const c = src[i]!;
       if (c === "\\") {
         tok.value += src[i + 1] ?? "";
-        if (src[i + 1] === "\n") line++;
+        if (src[i + 1] === "\n") newline(i + 1);
         i += 2;
       } else if (c === "`") {
         i++;
-        templates.pop();
-        return;
+        return undefined;
       } else if (c === "$" && src[i + 1] === "{") {
         tok.value += "${…}";
-        braces.push("${");
+        open.push({ value: "${", line, column: column(i), template });
+        substitutionAt = tokens.length;
         i += 2;
-        return;
+        return undefined;
       } else {
-        if (c === "\n") line++;
+        if (c === "\n") newline(i);
         tok.value += c;
         i++;
       }
     }
-    templates.pop();
+    return { line: template.line, column: template.column, message: "unterminated template literal" };
   };
 
   while (i < n) {
     const c = src[i]!;
     if (c === "\n") {
-      line++;
+      newline(i);
       i++;
     } else if (c === " " || c === "\t" || c === "\r" || c === "\f" || c === "\v" || c === "﻿") {
       i++;
@@ -405,46 +444,53 @@ function tokenize(src: string): Token[] {
     } else if (c === "/" && src[i + 1] === "*") {
       const end = src.indexOf("*/", i + 2);
       const stop = end < 0 ? n : end + 2;
-      for (let k = i; k < stop; k++) if (src[k] === "\n") line++;
+      for (let k = i; k < stop; k++) if (src[k] === "\n") newline(k);
       i = stop;
     } else if (c === '"' || c === "'") {
       const tok: Token = { type: "str", value: "", line };
+      const startColumn = column(i);
       i++;
       while (i < n && src[i] !== c && src[i] !== "\n") {
         if (src[i] === "\\") {
+          // A backslash before a line break (LF or CRLF) continues the string on the next line.
+          const skip = src[i + 1] === "\r" && src[i + 2] === "\n" ? 3 : 2;
           tok.value += src[i + 1] ?? "";
-          if (src[i + 1] === "\n") line++;
-          i += 2;
+          if (src[i + skip - 1] === "\n") newline(i + skip - 1);
+          i += skip;
         } else {
           tok.value += src[i];
           i++;
         }
       }
+      if (i >= n || src[i] !== c) return { tokens, fault: { line: tok.line, column: startColumn, message: "unterminated string" } };
       i++;
       tokens.push(tok);
     } else if (c === "`") {
       const tok: Token = { type: "str", value: "", line };
+      const template = { tok, line, column: column(i) };
       tokens.push(tok);
-      templates.push(tok);
       i++;
-      scanTemplate(tok);
-    } else if (c === "}" && braces[braces.length - 1] === "${") {
-      braces.pop();
+      const fault = scanTemplate(template);
+      if (fault) return { tokens, fault };
+    } else if (c === "}" && open[open.length - 1]?.value === "${") {
+      const { template } = open.pop()!;
       i++;
-      const tok = templates[templates.length - 1];
-      if (tok) scanTemplate(tok);
+      const fault = scanTemplate(template!);
+      if (fault) return { tokens, fault };
     } else if (c === "/" && regexAllowed()) {
       let inClass = false;
       i++;
       while (i < n && src[i] !== "\n") {
         const r = src[i]!;
-        if (r === "\\") i++;
-        else if (r === "[") inClass = true;
+        if (r === "\\") {
+          if (src[i + 1] === "\n") break;
+          i++;
+        } else if (r === "[") inClass = true;
         else if (r === "]") inClass = false;
         else if (r === "/" && !inClass) break;
         i++;
       }
-      i++;
+      if (src[i] === "/") i++; // a regex cut short by a line break leaves the break to the main loop
       while (i < n && /[a-z]/i.test(src[i]!)) i++;
       tokens.push({ type: "str", value: "", line });
     } else if (/[A-Za-z_$0-9]/.test(c)) {
@@ -452,13 +498,19 @@ function tokenize(src: string): Token[] {
       while (i < n && /[\w$.]/.test(src[i]!) && !(src[i] === "." && !/[0-9]/.test(c))) i++;
       tokens.push({ type: "id", value: src.slice(start, i), line });
     } else {
-      if (c === "{") braces.push("{");
-      else if (c === "}") braces.pop();
+      if (CLOSE[c]) {
+        open.push({ value: c, line, column: column(i) });
+      } else if (c === ")" || c === "]" || c === "}") {
+        const opener = open.pop();
+        if (!opener || CLOSE[opener.value] !== c) return { tokens, fault: { line, column: column(i), message: `unmatched '${c}'` } };
+      }
       tokens.push({ type: "punct", value: c, line });
       i++;
     }
   }
-  return tokens;
+  const first = open[0];
+  if (first) return { tokens, fault: { line: first.line, column: first.column, message: `'${first.value}' was never closed` } };
+  return { tokens };
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +526,7 @@ export interface PytestTest extends FoundTest {
   marks: string[];
 }
 
-/** The first lexical fault in a Python file (one-based line and column). */
+/** The first lexical fault in a test file (one-based line and column). */
 export interface LexicalFault {
   line: number;
   column: number;

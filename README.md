@@ -42,6 +42,8 @@ pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.m
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
+A test file the scanner cannot read, such as one with an unterminated string or unbalanced brackets, gives a `lexical-fault` warning and supplies no coverage.
+
 A passing `check` means every rule has an active marked test, not that the test would catch a violation of the rule; verifying linked tests against planted violations is planned (see [Roadmap](#roadmap)).
 
 Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test or an unknown marker, `2` usage or file error. With `--json`, stdout carries one document: `schemaVersion` (`1`), the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]`, `links[]` (`id`, `file`, `line`, `test`, `active`) and `warnings[]` (`code`, `message`, `path`, `line?`). In `--json` mode warnings go into `warnings[]` and not to stderr. `validate --json` carries `schemaVersion` too.

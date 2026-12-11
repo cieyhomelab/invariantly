@@ -34,6 +34,8 @@ Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check
 
 Skipped and todo tests do not count as active tests.
 
+**Lexical faults.** If a vitest/jest test file has an unterminated string or template literal, a closing bracket that matches no opener, or a bracket still open at the end of the file, `check` reports `file:line:column` of the first fault as a `lexical-fault` warning and the file supplies no coverage, as for pytest below. Unknown ids in markers before the fault are still reported. The scanner reads JSX closing tags (`</p>`, `</>`) but not JSX text, so an unpaired quote or bracket in JSX text, such as `<p>don't panic</p>`, is a lexical fault: the file's tests count only once that text is written as a string or expression (`<p>{"don't panic"}</p>`) or moved out of the test file.
+
 ### pytest
 
 **Marker.** Only the literal spelling `@pytest.mark.invariant("INV-02")` is read. Aliases (`from pytest import mark`, `inv = pytest.mark.invariant`) are ignored, so a test marked through an alias shows up as untested. One marker may list several ids (`invariant("INV-01", "INV-02")`) and a test may carry several markers; each id links. Only positional string literals count as ids; a variable, f-string or keyword is ignored.
@@ -46,7 +48,7 @@ Skipped and todo tests do not count as active tests.
 
 **Configuration.** `check` reads the first of `pytest.toml` and `.pytest.toml` (`[pytest]`), `pytest.ini` and `.pytest.ini` (`[pytest]`; these four apply even when empty), `pyproject.toml` (`[tool.pytest]`, then `[tool.pytest.ini_options]`), `tox.ini` (`[pytest]`) and `setup.cfg` (`[tool:pytest]`) in the registry's directory; files are not merged. It applies `testpaths` (globs allowed; when none of them exists, the registry's directory is used, as pytest does), `python_files` (basename globs), `norecursedirs` (directory basename globs below each testpath; pytest's defaults such as `*.egg` and `venv` apply when it is unset) and an `addopts` that contains a single `-m "not NAME"` (the last `-m` wins); tests with that mark are deselected and give no coverage. `python_functions`, `python_classes`, and `-k`, `--ignore`, `--ignore-glob` or `--deselect` in `addopts` are not evaluated; `check` warns on stderr when they are set. An unsupported `-m` expression or malformed configuration prints a diagnostic on stderr and withholds all Python coverage; vitest files are still scanned.
 
-**Lexical faults.** If a Python file has an unterminated string or unbalanced brackets, `check` prints `file:line:column` of the first fault on stderr and the file supplies no coverage. Unknown ids in complete markers before the fault are still reported.
+**Lexical faults.** If a Python file has an unterminated string or unbalanced brackets, `check` reports `file:line:column` of the first fault as a `lexical-fault` warning and the file supplies no coverage. Unknown ids in complete markers before the fault are still reported.
 
 **Report.** In `check --json`, `links[].test` is the pytest node path (`Class::Nested::test_name`, or `test_name`), so you can run `pytest file::name`; `line` is the `def` or `class` line, not the decorator. The file counts toward `testFileCount`.
 

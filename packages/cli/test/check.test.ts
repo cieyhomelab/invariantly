@@ -660,6 +660,7 @@ describe("check with a JS lexical fault", () => {
     ["apostrophes in double-quoted and template strings", "it(\"[INV-01] doesn't fail\", () => {\n  expect(`it's ${\"don't\"}`).toBe(\"it's don't\");\n});\n"],
     ["apostrophes and brackets in regex literals", `it("[INV-01] a", () => {\n  expect(s).toMatch(/don't [(]/);\n  expect(s.replace(/['"]/g, "")).toBe(x);\n});\n`],
     ["a line-continued single-quoted string with CRLF", `it("[INV-01] a", () => {\r\n  const s = 'one \\\r\n  two';\r\n});\r\n`],
+    ["a regex opening a template substitution", "it(\"[INV-01] a\", () => {\n  const u = `/${/^\\w:/.test(f) ? \"@fs/\" : \"\"}${f}`.replace(/\\/+/g, \"/\");\n});\n"],
     ["divisions that are not regexes", `it("[INV-01] a", () => {\n  expect(a / b / (c / d)).toBe(x[0] / 2);\n});\n`],
   ])("[INV-07] raises no lexical fault and keeps coverage for %s", async (_label, source) => {
     const { result, warnings } = await run(["INV-01"], { "a.test.ts": source });
