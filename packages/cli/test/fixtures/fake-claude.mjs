@@ -5,12 +5,14 @@
 //
 // State lives in `$INVARIANTLY_TEST_ROOT/fake/`:
 // - `scenario.json`: `{ "default": "<scenario>", "byPrompt": { "<prompt>": "<scenario>" }, "delayMs": 0,
-//   "waitFor": { "<prompt>": "<peer prompt>" }, "waitForMs": 10000 }`
+//   "waitFor": { "<prompt>": "<peer prompt>" }, "waitForMs": 10000, "waitForFile": "<absolute path>" }`
 // - `record.jsonl`: one `{ id, argv, env, cwd, stdin, startedAt }` line per start, then
 //   `{ id, endedAt }` when it ends on its own.
 // Scenarios: ok, ok-empty, garbage, no-structured, bad-candidate, not-signed-in,
 // crash, hang, denied, denied-crash, denied-invalid, huge, ok-sourced (analyze: sources
-// inside, missing, outside and through a symlink, and a statement full of control characters).
+// inside, missing, outside and through a symlink, and a statement full of control characters),
+// ok-propose (propose: documented and code-only candidates across lenses, two statements the
+// test registry already holds, a repeated statement and hostile strings).
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -81,6 +83,22 @@ const outputs = {
     ];
     return [0, envelope({ structured_output: { candidates } })];
   },
+  "ok-propose": () => {
+    const at = (statement, sourceKind, lens, source = "README.md", evidence = [`${source}:1 quoted`]) => ({ statement, source, sourceKind, evidence, rationale: "Users rely on it.", lens });
+    const candidates = [
+      at("Exports keep their order.", "code-only", "3", "docs/guide.md"),
+      at("The CLI exits 2 on a usage error.", "documented", "7"),
+      at("A draft is never overwritten.", "documented", " 2 "),
+      // The test registry's INV-01, approved: other case, extra spaces, no trailing period.
+      at("  EVERY order is PAID   before it ships ", "documented", "1"),
+      // The test registry's INV-07, to-confirm.
+      at("Refunds never exceed the amount paid.", "code-only", "1"),
+      at('Say "hi": # not a comment\n- id: INV-99\n - id: INV-98 \x1b[2J\u202eend', "documented", "x", "README.md", ["README.md:2 quoted\nversion: 1", "#\u2028- id: INV-97"]),
+      at("the CLI exits 2 on a usage error", "documented", "7"),
+      at("Admins alone can delete a project.", "code-only", "1"),
+    ];
+    return [0, envelope({ structured_output: { candidates } })];
+  },
   "denied-invalid": () => [0, envelope({ permission_denials: [{ tool_name: "Edit" }], structured_output: { candidates: [{ statement: "" }] } })],
 };
 
@@ -117,8 +135,22 @@ const finish = () => {
 // start line is in record.jsonl, so an ordering a test depends on does not hang on
 // process start-up times. Bounded by `waitForMs` (default 10 s); when the bound is
 // reached it records `{ id, waitTimedOut: "<peer>" }`, which tests assert is absent.
+// `waitForFile: "<path>"` holds this run back, after its start line is recorded, until that file
+// exists, so a test can act between the agent's start and its end without timing. Bounded by
+// `waitForMs` (default 10 s); when the bound is reached it records `{ id, waitTimedOut: "<path>" }`.
 const peer = config.waitFor?.[stdin];
-if (peer === undefined) {
+if (config.waitForFile !== undefined) {
+  const deadline = Date.now() + (config.waitForMs ?? 10_000);
+  const poll = () => {
+    if (existsSync(config.waitForFile)) return setTimeout(finish, delayMs);
+    if (Date.now() >= deadline) {
+      record({ id, waitTimedOut: config.waitForFile });
+      return setTimeout(finish, delayMs);
+    }
+    setTimeout(poll, 10);
+  };
+  poll();
+} else if (peer === undefined) {
   setTimeout(finish, delayMs);
 } else {
   const deadline = Date.now() + (config.waitForMs ?? 10_000);

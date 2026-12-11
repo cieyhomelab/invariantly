@@ -190,6 +190,65 @@ describe("invariantly CLI", () => {
     expect(help.stdout).toContain("invariantly analyze [dir] [--json]");
     expect(help.stdout).toMatch(/^  analyze   0 at least one candidate rule kept, 1 /m);
   });
+
+  it("[INV-20] help lists propose and its exit codes", () => {
+    const help = run("--help");
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain("invariantly propose [dir] [--json]");
+    expect(help.stdout).toMatch(/^  propose   0 a draft with at least one rule written, 1 /m);
+  });
+
+  describe("a draft beside the registry", () => {
+    // `validate` and `check` read only the registry they are given (default invariants.yaml);
+    // `check` never reads invariants.proposed.yaml as a registry or a test file. A pin of today's behaviour.
+    const draft = `version: 0
+rules:
+  # evidence: README.md:1 "[INV-99] must hold"
+  - id: INV-90
+    statement: "A draft rule that names [INV-99]."
+    source: README.md
+    rationale: "Not a registry rule [INV-99]."
+    status: proposed
+  - id: INV-91
+    statement: Another draft rule.
+    source: README.md
+    rationale: Not adopted.
+    status: to-confirm
+`;
+    const setupDir = () => {
+      const dir = mkdtempSync(join(tmpdir(), "invariantly-draft-"));
+      writeFileSync(join(dir, "invariants.yaml"), valid);
+      writeFileSync(join(dir, "invariants.proposed.yaml"), draft);
+      writeFileSync(join(dir, "registry.test.ts"), `it("[INV-01] holds", () => {});\n`);
+      return dir;
+    };
+    const runIn = (dir: string, ...args: string[]) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", cwd: dir });
+
+    it("check and validate ignore invariants.proposed.yaml unless it is named", () => {
+      const dir = setupDir();
+      const check = runIn(dir, "check");
+      expect(check.status, check.stderr).toBe(0);
+      const json = runIn(dir, "check", "--json");
+      expect(json.status).toBe(0);
+      const doc = JSON.parse(json.stdout) as { ruleCount: number; unknownMarkers: unknown[] };
+      expect(doc.ruleCount).toBe(1);
+      expect(doc.unknownMarkers).toEqual([]);
+      const validate = runIn(dir, "validate");
+      expect(validate.status).toBe(0);
+      expect(validate.stdout).toContain("1 rule(s)");
+      const named = runIn(dir, "validate", "invariants.proposed.yaml");
+      expect(named.status, named.stderr).toBe(0);
+      expect(named.stdout).toContain("2 rule(s)");
+    });
+
+    it("a draft rule does not count as a registry rule: a test marked with its id is an unknown marker", () => {
+      const dir = setupDir();
+      writeFileSync(join(dir, "a.test.ts"), `it("[INV-90] from the draft", () => {});\n`);
+      const check = runIn(dir, "check");
+      expect(check.status).toBe(1);
+      expect(check.stderr).toContain("a.test.ts:1  marker [INV-90] names no rule in the registry");
+    });
+  });
   describe("doctor", () => {
     // A temp PATH entry holding a fake `claude` shell script; `CI` is removed so the
     // test also passes when the suite itself runs in CI.

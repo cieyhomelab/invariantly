@@ -29,6 +29,12 @@ Usage:
                                          \`claude\` CLI you installed and signed in to, read-only,
                                          once; repository content goes to the model provider
                                          through that CLI. Writes nothing; does not run in CI
+  invariantly propose [dir] [--json]     Write a draft registry for you to complete and approve to
+                                         invariants.proposed.yaml at the root of the git repository
+                                         that contains [dir] (default: .), from the same read-only
+                                         \`claude\` run as analyze. Creates only that file, only when
+                                         nothing exists at that path, and never changes
+                                         invariants.yaml; does not run in CI
   invariantly --version
   invariantly --help
 
@@ -43,6 +49,12 @@ Exit codes:
             error, [dir] missing or not in a readable git work tree, nothing to analyse, CI set,
             CLI missing, failing or not signed in, timeout, or Windows. Failures print nothing
             to stdout.
+  propose   0 a draft with at least one rule written, 1 the agent ran but its output is empty,
+            invalid or used a refused tool, no candidate was left after filtering, or the draft
+            failed validation, 2 usage error, [dir] missing or not in a readable git work tree,
+            nothing to analyse, a draft already exists, the root is not writable, invariants.yaml
+            unreadable or invalid, writing failed, CI set, CLI missing, failing or not signed in,
+            timeout, or Windows. Failures print nothing to stdout and create no file.
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
@@ -94,6 +106,17 @@ async function main(argv: string[]): Promise<number> {
     // Loaded only for `analyze`, so `check` and `validate` never load the runner or a process module (INV-06).
     const { analyze } = await import("./analyze.js");
     const { exitCode, stdout } = await analyze(positionals[1] ?? ".", { json: values.json }, { stderr: (line) => console.error(line) });
+    for (const line of stdout) console.log(line);
+    return exitCode;
+  }
+  if (command === "propose") {
+    if (positionals.length > 2 || values.base !== undefined) {
+      console.error(`propose takes at most one directory and --json\n\n${HELP}`);
+      return 2;
+    }
+    // Loaded only for `propose`, so `check` and `validate` never load the runner or a process module (INV-06).
+    const { propose } = await import("./propose.js");
+    const { exitCode, stdout } = await propose(positionals[1] ?? ".", { json: values.json, schema }, { stderr: (line) => console.error(line) });
     for (const line of stdout) console.log(line);
     return exitCode;
   }

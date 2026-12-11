@@ -4,6 +4,7 @@ import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MESSAGES } from "../src/analyze.js";
+import { MESSAGES as PROPOSE, type ReportInput } from "../src/propose.js";
 import { report, type DoctorResult } from "../src/doctor.js";
 import { describeFailure, FAILURE_KINDS, type RunnerFailure } from "../src/runner.js";
 
@@ -86,6 +87,53 @@ describe("no subscription advertising", () => {
     expect(texts.length).toBeGreaterThan(14);
     expect(texts.filter((line) => DENY.test(line))).toEqual([]);
     expect(MESSAGES.notice(root).join(" ")).toMatch(/you are responsible for staying within your own agreement with the provider/i);
+  });
+
+  it("[INV-15] the propose notice, every propose message and the draft header match no deny-list pattern", () => {
+    const root = "/home/user/repo";
+    const draft = `${root}/invariants.proposed.yaml`;
+    const report = (hasRegistry: boolean): ReportInput => ({
+      draft,
+      promptVersion: "candidates-v3+529e7e6776cd+skip-registry-v1+39605bb6eb1e",
+      data: { version: 0, rules: [{ id: "INV-19", statement: "s", source: "README.md", rationale: "r", status: "proposed" }, { id: "INV-20", statement: "t", source: "a.ts", rationale: "r", status: "to-confirm" }] },
+      rules: [
+        { statement: "s", source: "README.md", sourceKind: "documented", evidence: ["README.md:1 x"], rationale: "r", lens: "7" },
+        { statement: "t", source: "a.ts", sourceKind: "code-only", evidence: ["a.ts:1 x"], rationale: "r", lens: "other" },
+      ],
+      removed: { covered: 1, repeated: 1, outside: 1, empty: 1 },
+      hasRegistry,
+    });
+    const texts = [
+      ...PROPOSE.notFound(root),
+      ...PROPOSE.notDirectory(root),
+      ...PROPOSE.unreadable(root, "EACCES"),
+      ...PROPOSE.gitError(`no git repository found at or above ${root}`),
+      ...PROPOSE.nothingToAnalyse(root),
+      ...PROPOSE.draftExists(draft),
+      ...PROPOSE.draftUnchecked(draft, "EACCES"),
+      ...PROPOSE.notWritable(root),
+      ...PROPOSE.registryUnreadable(`${root}/invariants.yaml`, "EISDIR"),
+      ...PROPOSE.registryInvalid(`${root}/invariants.yaml`, 2),
+      ...PROPOSE.brokenInstall("/usr/lib/node_modules/@invariantly/cli/dist/prompts/skip-registry-v1.md"),
+      ...PROPOSE.notice(root),
+      ...PROPOSE.noneLeft(),
+      ...PROPOSE.draftInvalid([{ path: "/rules/0/id", message: "duplicate id INV-19 (first used at /rules/1/id)" }]),
+      ...PROPOSE.draftAppeared(draft),
+      ...PROPOSE.createFailed(draft, "EACCES"),
+      ...(["removed", "gone", "replaced", "unchecked"] as const).flatMap((c) => PROPOSE.writeFailed(draft, "ENOSPC", c)),
+      ...PROPOSE.written(draft),
+      PROPOSE.valueEmpty(1, "statement"),
+      PROPOSE.statementCovered(2, "INV-01"),
+      PROPOSE.statementRepeated(3, 1),
+      ...PROPOSE.draftHeader("candidates-v3+529e7e6776cd+skip-registry-v1+39605bb6eb1e"),
+      ...PROPOSE.report(report(true)),
+      ...PROPOSE.report(report(false)),
+    ];
+    expect(Object.keys(PROPOSE)).toHaveLength(23);
+    expect(texts.length).toBeGreaterThan(40);
+    expect(texts.filter((line) => DENY.test(line))).toEqual([]);
+    expect(texts.filter((line) => line.includes("%"))).toEqual([]);
+    expect(PROPOSE.notice(root).join(" ")).toMatch(/you are responsible for staying within your own agreement with the provider/i);
   });
 
   it("[INV-15] the deny-list catches the wording it exists for", () => {

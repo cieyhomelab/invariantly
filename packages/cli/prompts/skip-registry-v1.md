@@ -1,0 +1,1 @@
+This repository already has a registry of invariants: the file invariants.yaml at the repository root. Read it before you start. Do not propose a promise that a rule in that file already states, whatever its status, even in other words. Propose only promises it does not cover yet.
