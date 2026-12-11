@@ -117,7 +117,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   const links: TestLink[] = [];
   const unknownMarkers: TestLink[] = [];
   for (const rel of found.js) {
-    const scan = scanTests(await readFile(join(root, rel), "utf8"));
+    const scan = scanTests(await readFile(join(root, rel), "utf8"), { jsx: isJsxPath(rel) });
     for (const t of scan.tests) {
       for (const id of t.ownMarkers) {
         if (!ids.has(id)) unknownMarkers.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
@@ -278,11 +278,28 @@ const TESTS = new Set(["it", "test", "fit"]);
 const ALWAYS_SKIPPED = new Set(["xdescribe", "xit", "xtest"]);
 const INACTIVE_MODIFIERS = new Set(["skip", "todo"]);
 const REGEX_AFTER = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
+/** Keywords a string literal may follow with no space between (`return'x'`, `case"a":`, `import'./x'`). */
+const STRING_AFTER = new Set([
+  ...REGEX_AFTER, "default", "export", "import", "from", "as",
+]);
 const CLOSE: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const WORD_CHAR = /[A-Za-z0-9_$]/;
+const JSX_NAME_START = /[A-Za-z_$]/;
+const JSX_NAME = /[\w$.:-]/;
 
 /** Finds every test and suite call in a test file. Never evaluates the source. */
-export function findTests(source: string): FoundTest[] {
-  return scanTests(source).tests;
+export function findTests(source: string, options: ScanOptions = {}): FoundTest[] {
+  return scanTests(source, options).tests;
+}
+
+export interface ScanOptions {
+  /** Read JSX elements and their text (`.tsx` and `.jsx` files); see `isJsxPath`. */
+  jsx?: boolean;
+}
+
+/** True for a file whose JSX text the scanner reads as text: `.tsx` and `.jsx`. */
+export function isJsxPath(path: string): boolean {
+  return /\.[jt]sx$/.test(path);
 }
 
 export interface JsScan {
@@ -293,8 +310,8 @@ export interface JsScan {
 }
 
 /** Scans a vitest/jest test file: its tests and suites, and the first lexical fault, if any. */
-export function scanTests(source: string): JsScan {
-  const { tokens, fault } = tokenize(source);
+export function scanTests(source: string, options: ScanOptions = {}): JsScan {
+  const { tokens, fault } = tokenize(source, options.jsx === true);
   return { tests: testsIn(tokens), fault };
 }
 
@@ -373,16 +390,32 @@ function matchingParen(tokens: Token[], open: number): number {
   return -1;
 }
 
+/** An element tree being read in JSX mode: the tags whose attributes or children are being read. */
+type JsxTree = { tags: { name: string; line: number; column: number }[] };
+/** Where reading resumes in a JSX tree: at the `<` of an opening tag, in a tag's attributes, or in its children. */
+type JsxMode = "open" | "tag" | "children";
+
 /**
  * Splits source into identifiers, string literals and punctuation; drops comments and whitespace.
- * Stops at the first lexical fault — an unterminated string or template literal, a closing
- * bracket that matches no opener, or a bracket still open at the end — and returns the tokens
- * read before it with the fault. A scan with a fault cannot be trusted to place markers.
+ * Stops at the first lexical fault and returns the tokens read before it with the fault:
+ * - an unterminated string or template literal;
+ * - a closing bracket that matches no opener, or a bracket still open at the end;
+ * - a `'` or `"` directly after a letter, digit, `_` or `$` (as in JSX text `don't`), unless the
+ *   word before it is a keyword a string may follow (`return'x'`); a backtick there is a tagged template;
+ * - with `jsx`, a malformed or unclosed JSX element, or `}` or `>` in JSX text.
+ * With `jsx`, JSX text is read as text: quotes, brackets, backticks and `//` in it are not tokens.
+ * A scan with a fault cannot be trusted to place markers.
  */
-function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
+function tokenize(src: string, jsx = false): { tokens: Token[]; fault?: LexicalFault } {
   const tokens: Token[] = [];
-  // Open brackets, plus `${` for template substitutions, with where they were opened.
-  type Open = { value: string; line: number; column: number; template?: { tok: Token; line: number; column: number } };
+  // Open brackets, `${` for template substitutions and `{` for JSX expression containers, with where they were opened.
+  type Open = {
+    value: string;
+    line: number;
+    column: number;
+    template?: { tok: Token; line: number; column: number };
+    jsx?: { tree: JsxTree; mode: JsxMode };
+  };
   const open: Open[] = [];
   let i = 0;
   let line = 1;
@@ -433,6 +466,187 @@ function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
     return { line: template.line, column: template.column, message: "unterminated template literal" };
   };
 
+  // The word that ends at `at`, when a letter, digit, `_` or `$` directly precedes it.
+  const wordBefore = (at: number): string | undefined => {
+    let k = at;
+    while (k > 0 && WORD_CHAR.test(src[k - 1]!)) k--;
+    return k < at ? src.slice(k, at) : undefined;
+  };
+  // A quote at `at` directly after a word other than a keyword: in code it opens a string where
+  // none can start, so it is JSX text read as code (`<p>don't</p>`) or a typo.
+  const quoteFault = (at: number): LexicalFault | undefined => {
+    const word = wordBefore(at);
+    if (word === undefined || STRING_AFTER.has(word)) return undefined;
+    // Report it as code would read it: a string that closes on this line, or an unterminated one.
+    let k = at + 1;
+    while (k < n && src[k] !== src[at] && src[k] !== "\n") k += src[k] === "\\" ? 2 : 1;
+    const message = src[k] === src[at] ? `quote directly after "${word}"` : "unterminated string";
+    return { line, column: column(at), message };
+  };
+
+  // In JSX mode, whether the `<` at `i` opens a JSX element rather than comparing or opening type parameters.
+  const startsJsx = (): boolean => {
+    const next = src[i + 1] ?? "";
+    if (next !== ">" && !JSX_NAME_START.test(next)) return false;
+    if (substitutionAt !== tokens.length) {
+      // `<` can open JSX only where an expression starts: not after an operand.
+      const prev = tokens[tokens.length - 1];
+      const before = tokens[tokens.length - 2];
+      if (prev) {
+        if (prev.type === "str") return false;
+        if (prev.type === "id") {
+          if (!(REGEX_AFTER.has(prev.value) || prev.value === "default") || before?.value === ".") return false;
+        } else {
+          const v = prev.value;
+          if (v === ")" || v === "]" || v === "}" || v === "<") return false;
+          // A postfix `x!`, `x++` or `x--` is an operand.
+          const afterOperand = before !== undefined && (before.type !== "punct" || before.value === ")" || before.value === "]");
+          if (v === "!" && afterOperand) return false;
+          if ((v === "+" || v === "-") && before?.value === v) return false;
+        }
+      }
+    }
+    // `<T,>`, `<T extends U>`, `<T = U>` and `<const T>` open type parameters of an arrow function.
+    let k = i + 1;
+    while (k < n && /[\w$]/.test(src[k]!)) k++;
+    const name = src.slice(i + 1, k);
+    if (name === "const" && /\s/.test(src[k] ?? "")) return false;
+    while (k < n && /\s/.test(src[k]!)) k++;
+    if (src[k] === "," || src[k] === "=") return false;
+    return !(src.startsWith("extends", k) && /\s/.test(src[k + 7] ?? ""));
+  };
+
+  // Skips whitespace, and in a tag also comments.
+  const skipJsxSpace = (comments: boolean): void => {
+    while (i < n) {
+      const c = src[i]!;
+      if (c === "\n") {
+        newline(i);
+        i++;
+      } else if (c === " " || c === "\t" || c === "\r" || c === "\f" || c === "\v" || c === "﻿") {
+        i++;
+      } else if (comments && c === "/" && src[i + 1] === "/") {
+        while (i < n && src[i] !== "\n") i++;
+      } else if (comments && c === "/" && src[i + 1] === "*") {
+        const end = src.indexOf("*/", i + 2);
+        const stop = end < 0 ? n : end + 2;
+        for (let k = i; k < stop; k++) if (src[k] === "\n") newline(k);
+        i = stop;
+      } else {
+        return;
+      }
+    }
+  };
+  const readJsxName = (): string => {
+    const start = i;
+    if (i < n && JSX_NAME_START.test(src[i]!)) {
+      i++;
+      while (i < n && JSX_NAME.test(src[i]!)) i++;
+    }
+    return src.slice(start, i);
+  };
+
+  // Reads a JSX element tree from `mode` until the tree ends (back to code) or a `{` opens an
+  // expression container (code until its `}`, which resumes the tree). Never guesses: anything it
+  // cannot read as JSX is a fault.
+  const scanJsx = (tree: JsxTree, mode: JsxMode): LexicalFault | undefined => {
+    const fault = (message: string, at = { line, column: column(i) }): LexicalFault => ({ ...at, message });
+    const unclosed = (): LexicalFault => {
+      const top = tree.tags[tree.tags.length - 1]!;
+      return fault(`JSX element <${top.name}> was never closed`, top);
+    };
+    const container = (resume: JsxMode): undefined => {
+      open.push({ value: "{", line, column: column(i), jsx: { tree, mode: resume } });
+      i++;
+      substitutionAt = tokens.length;
+      return undefined;
+    };
+    for (;;) {
+      if (mode === "open") {
+        const at = { line, column: column(i) };
+        i++;
+        const name = src[i] === ">" ? "" : readJsxName();
+        if (name === "" && src[i] !== ">") return fault("malformed JSX tag", at);
+        tree.tags.push({ name, ...at });
+        mode = "tag";
+      } else if (mode === "tag") {
+        skipJsxSpace(true);
+        if (i >= n) return unclosed();
+        const c = src[i]!;
+        if (c === "/" && src[i + 1] === ">") {
+          i += 2;
+          tree.tags.pop();
+          mode = "children";
+        } else if (c === ">") {
+          i++;
+          mode = "children";
+          continue;
+        } else if (c === "{") {
+          return container("tag");
+        } else if (JSX_NAME_START.test(c)) {
+          readJsxName();
+          skipJsxSpace(true);
+          if (src[i] !== "=") continue;
+          i++;
+          skipJsxSpace(true);
+          const q = src[i];
+          if (q === "{") return container("tag");
+          if (q !== '"' && q !== "'") return fault("malformed JSX attribute");
+          // JSX attribute strings have no escapes and may span lines.
+          const at = { line, column: column(i) };
+          i++;
+          while (i < n && src[i] !== q) {
+            if (src[i] === "\n") newline(i);
+            i++;
+          }
+          if (i >= n) return fault("unterminated string", at);
+          i++;
+          continue;
+        } else {
+          return fault("malformed JSX tag");
+        }
+      } else {
+        // JSX text up to the next `<` or `{`. A quotation opened in it ("hi", 'n') may close in it;
+        // any other quote directly after a word (don't) is a fault, as it would be in code.
+        let quote: string | undefined;
+        while (i < n && src[i] !== "<" && src[i] !== "{") {
+          const c = src[i]!;
+          if (c === "\n") newline(i);
+          else if (c === "}" || c === ">") return fault(`'${c}' in JSX text`);
+          else if ((c === "'" || c === '"') && quote === undefined) {
+            const f = quoteFault(i);
+            if (f) return f;
+            quote = c;
+          } else if (c === quote) quote = undefined;
+          i++;
+        }
+        if (i >= n) return unclosed();
+        if (src[i] === "{") return container("children");
+        if (src[i + 1] === "/") {
+          const at = { line, column: column(i) };
+          i += 2;
+          skipJsxSpace(false);
+          const name = readJsxName();
+          skipJsxSpace(false);
+          if (src[i] !== ">") return fault("malformed JSX closing tag", at);
+          i++;
+          const top = tree.tags.pop()!;
+          if (name !== top.name) return fault(`JSX closing tag </${name}> does not match <${top.name}>`, at);
+        } else if (src[i + 1] === ">" || JSX_NAME_START.test(src[i + 1] ?? "")) {
+          mode = "open";
+          continue;
+        } else {
+          return fault("malformed JSX tag");
+        }
+      }
+      // After a closing or self-closing tag: the tree ends when no tag is left open.
+      if (tree.tags.length === 0) {
+        tokens.push({ type: "str", value: "", line });
+        return undefined;
+      }
+    }
+  };
+
   while (i < n) {
     const c = src[i]!;
     if (c === "\n") {
@@ -448,6 +662,8 @@ function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
       for (let k = i; k < stop; k++) if (src[k] === "\n") newline(k);
       i = stop;
     } else if (c === '"' || c === "'") {
+      const quoted = quoteFault(i);
+      if (quoted) return { tokens, fault: quoted };
       const tok: Token = { type: "str", value: "", line };
       const startColumn = column(i);
       i++;
@@ -477,6 +693,14 @@ function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
       const { template } = open.pop()!;
       i++;
       const fault = scanTemplate(template!);
+      if (fault) return { tokens, fault };
+    } else if (c === "}" && open[open.length - 1]?.jsx) {
+      const { jsx: resume } = open.pop()!;
+      i++;
+      const fault = scanJsx(resume!.tree, resume!.mode);
+      if (fault) return { tokens, fault };
+    } else if (c === "<" && jsx && startsJsx()) {
+      const fault = scanJsx({ tags: [] }, "open");
       if (fault) return { tokens, fault };
     } else if (c === "/" && regexAllowed()) {
       let inClass = false;

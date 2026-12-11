@@ -723,7 +723,7 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
       const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: singleLine });
       notLinkedToY(result);
       expect(result.links).toEqual([]);
-      expect(warnings).toEqual([`${name}:1:47: quote directly after "don"; this file supplies no coverage`]);
+      expect(warnings).toEqual([`${name}:1:45: quote directly after "don"; this file supplies no coverage`]);
     },
   );
 
@@ -739,7 +739,7 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
     const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": source });
     notLinkedToY(result);
     expect(result.links).toEqual([]);
-    expect(warnings).toEqual([`ui.test.tsx:2:15: quote directly after "don"; this file supplies no coverage`]);
+    expect(warnings).toEqual([`ui.test.tsx:2:16: quote directly after "don"; this file supplies no coverage`]);
   });
 
   it("[INV-07] the <Text value=x>don't</Text> … t('won't') variant of issue #81 gives no false link", async () => {
