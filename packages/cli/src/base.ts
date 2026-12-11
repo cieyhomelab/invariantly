@@ -1,12 +1,12 @@
 import { dirname, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import {
-  findTests,
   isJsTestPath,
   isPythonTestCandidate,
   isTestDiscoveryDirectory,
   readRootPytestConfig,
   scanPytest,
+  scanTests,
   selectPythonFiles,
   type PytestConfig,
 } from "./check.js";
@@ -220,7 +220,12 @@ async function markerReasons(
         counts.set(id, c);
       };
       if (js.some((c) => c.path === path)) {
-        for (const t of findTests(text)) if (t.kind === "test") for (const id of t.markers) add(id, t.active);
+        const scan = scanTests(text);
+        if (scan.fault) {
+          faulted.add(path);
+          continue;
+        }
+        for (const t of scan.tests) if (t.kind === "test") for (const id of t.markers) add(id, t.active);
       } else {
         const scan = scanPytest(text);
         if (scan.fault) {
