@@ -400,7 +400,8 @@ function tokenize(src: string): { tokens: Token[]; fault?: LexicalFault } {
     const prev = tokens[tokens.length - 1];
     if (!prev || substitutionAt === tokens.length) return true;
     if (prev.type === "str") return false;
-    if (prev.type === "id") return REGEX_AFTER.has(prev.value);
+    // A keyword spelled as a property (`range.in / 2`) is an operand, not a keyword.
+    if (prev.type === "id") return REGEX_AFTER.has(prev.value) && tokens[tokens.length - 2]?.value !== ".";
     // `</` opens a JSX closing tag (`</p>`, `</>`), not a regular expression.
     return prev.value !== ")" && prev.value !== "]" && prev.value !== "}" && prev.value !== "<";
   };

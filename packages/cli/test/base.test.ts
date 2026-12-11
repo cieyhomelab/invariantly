@@ -227,6 +227,12 @@ describe("check --base: contract-change reasons", () => {
     expect(r).toEqual([]);
   });
 
+  it("[INV-09] invents no marker reason from a JS lexical fault at the base that HEAD fixes", async () => {
+    // At the base the unclosed `(` hides nothing, but the file cannot be trusted: it is left out of both sides.
+    const base: Files = { ...baseFiles, "test/b.test.ts": `it("[INV-02] c", () => {});\nfoo(\n` };
+    expect(await reasons({ "test/b.test.ts": `it("c without marker", () => {});\n` }, base)).toEqual([]);
+  });
+
   it("[INV-09] reports a guarding test that is moved and skipped in one change", async () => {
     const base: Files = { ...baseFiles, "test/other.test.ts": `it("[INV-01] elsewhere", () => {});\n` };
     const r = await reasons({ "test/a.test.ts": `it("[INV-02] b", () => {});\n`, "test/b.test.ts": `it.skip("[INV-01] a", () => {});\n` }, base);

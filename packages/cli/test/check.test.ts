@@ -662,6 +662,7 @@ describe("check with a JS lexical fault", () => {
     ["a line-continued single-quoted string with CRLF", `it("[INV-01] a", () => {\r\n  const s = 'one \\\r\n  two';\r\n});\r\n`],
     ["a regex opening a template substitution", "it(\"[INV-01] a\", () => {\n  const u = `/${/^\\w:/.test(f) ? \"@fs/\" : \"\"}${f}`.replace(/\\/+/g, \"/\");\n});\n"],
     ["divisions that are not regexes", `it("[INV-01] a", () => {\n  expect(a / b / (c / d)).toBe(x[0] / 2);\n});\n`],
+    ["divisions after a keyword-named property", `it("[INV-01] a", () => {\n  expect(range.in / 2).toBe(1);\n  expect(stats.delete / (total)).toBe(1);\n});\n`],
   ])("[INV-07] raises no lexical fault and keeps coverage for %s", async (_label, source) => {
     const { result, warnings } = await run(["INV-01"], { "a.test.ts": source });
     expect(warnings).toEqual([]);
