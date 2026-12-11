@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, access as realAccess, lstat as realLstat, open as realOpen, readdir as realReaddir, readFile, stat, unlink as realUnlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { Document, parse, type YAMLMap, type YAMLSeq } from "yaml";
+import { Document, isScalar, parse, Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import { checkSources, DEFAULT_PROMPT_URL, loadPrompt, MAX_PRINTED, printable } from "./analyze.js";
 import { toJsonReport, type Candidate } from "./candidates.js";
 import { isCi, type Probe } from "./doctor.js";
@@ -133,11 +133,13 @@ export const MESSAGES = {
   ],
   draftAppeared: (draft: string) => [`✖ propose: ${path(draft)} appeared while the agent ran; nothing was written`],
   createFailed: (draft: string, code: string) => [`✖ propose: cannot create ${path(draft)} (${printable(code, 40)}); nothing was written`],
-  writeFailed: (draft: string, code: string, cleanup: "removed" | "replaced" | "unchecked") => [
+  writeFailed: (draft: string, code: string, cleanup: "removed" | "gone" | "replaced" | "unchecked") => [
     `✖ propose: writing ${path(draft)} failed (${printable(code, 40)})`,
     cleanup === "removed"
       ? "  The partly written file was removed. Nothing else in the repository was changed."
-      : cleanup === "replaced"
+      : cleanup === "gone"
+        ? "  The partly written file is no longer there. Nothing else in the repository was changed."
+        : cleanup === "replaced"
         ? "  Another file now has that name; it was left alone. Nothing else in the repository was changed."
         : "  The partly written file could not be checked, so it was not removed: delete it yourself. Nothing else in the repository was changed.",
   ],
@@ -155,6 +157,9 @@ export const MESSAGES = {
   ],
   report: (input: ReportInput) => humanReport(input),
 };
+
+/** Plain scalars YAML 1.1 resolves to a boolean, null or number (including sexagesimal and `.inf`/`.nan`). */
+const YAML_1_1_AMBIGUOUS = /^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF|null|Null|NULL|~|[-+]?(?:\.[0-9_]+|[0-9][0-9_]*(?:[.:][0-9_]*)*)(?:[eE][-+]?[0-9]+)?|0x[0-9a-fA-F_]+|0b[01_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 
 const LINE_SEPARATORS = /[\u2028\u2029\uFEFF]/g;
 
@@ -226,6 +231,14 @@ export function buildDraft(candidates: readonly Candidate[], registry: Registry 
     })),
   };
   const doc = new Document(data);
+  // A plain value that a YAML 1.1 reader would take for a boolean, null or number is written quoted;
+  // the data is unchanged (the step-11 round trip still holds), only the style.
+  const seqItems = (doc.get("rules") as YAMLSeq).items as YAMLMap[];
+  for (const item of seqItems) {
+    for (const pair of item.items) {
+      if (isScalar(pair.value) && typeof pair.value.value === "string" && YAML_1_1_AMBIGUOUS.test(pair.value.value)) pair.value.type = Scalar.QUOTE_DOUBLE;
+    }
+  }
   const top = doc.contents as YAMLMap;
   top.commentBefore = MESSAGES.draftHeader(promptVersion).map((line) => ` ${line}`).join("\n");
   const seq = doc.get("rules") as YAMLSeq;
@@ -571,10 +584,16 @@ async function removeOwn(
   identity: { dev: number | bigint; ino: number | bigint } | undefined,
   deps: ProposeDeps,
   lstat: NonNullable<ProposeDeps["lstat"]>,
-): Promise<"removed" | "replaced" | "unchecked"> {
+): Promise<"removed" | "gone" | "replaced" | "unchecked"> {
   if (identity === undefined) return "unchecked";
   try {
-    const now = await lstat(draft);
+    let now: Awaited<ReturnType<typeof lstat>>;
+    try {
+      now = await lstat(draft);
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return "gone";
+      throw error;
+    }
     if (BigInt(now.dev) !== BigInt(identity.dev) || BigInt(now.ino) !== BigInt(identity.ino)) return "replaced";
     await (deps.unlink ?? ((p: string) => realUnlink(p)))(draft);
     return "removed";

@@ -120,7 +120,7 @@ describe("no subscription advertising", () => {
       ...PROPOSE.draftInvalid([{ path: "/rules/0/id", message: "duplicate id INV-19 (first used at /rules/1/id)" }]),
       ...PROPOSE.draftAppeared(draft),
       ...PROPOSE.createFailed(draft, "EACCES"),
-      ...(["removed", "replaced", "unchecked"] as const).flatMap((c) => PROPOSE.writeFailed(draft, "ENOSPC", c)),
+      ...(["removed", "gone", "replaced", "unchecked"] as const).flatMap((c) => PROPOSE.writeFailed(draft, "ENOSPC", c)),
       ...PROPOSE.written(draft),
       PROPOSE.valueEmpty(1, "statement"),
       PROPOSE.statementCovered(2, "INV-01"),

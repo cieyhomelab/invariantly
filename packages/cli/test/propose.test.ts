@@ -403,6 +403,20 @@ describe("the draft", () => {
     expect(checkDraft(text, data, [], SCHEMA)).toEqual([]);
   });
 
+  it("[INV-19] quotes values a YAML 1.1 reader would take for a boolean, null or number, without changing the data", () => {
+    const ambiguous = ["no", "Yes", "on", "OFF", "null", "~", "12", "1:30", "1.5e3", ".inf", "0x1F", "y"];
+    const { text, data } = buildDraft(ambiguous.map((v) => candidate(v, { source: v, rationale: v })), undefined, "v");
+    for (const v of ambiguous) {
+      expect(text).toContain(`statement: "${v}"`);
+      expect(text).toContain(`rationale: "${v}"`);
+    }
+    expect(text).toContain("source: \"no\"");
+    expect(text).toContain("    statement: \"12\"\n");
+    expect(buildDraft([candidate("Normal words.")], undefined, "v").text).toContain("statement: Normal words.\n");
+    expect(parse(text)).toEqual(data);
+    expect(checkDraft(text, data, [], SCHEMA)).toEqual([]);
+  });
+
   it("cleans values and comment text without line separators", () => {
     expect(cleanValue("a\u2028b\u2029c\uFEFFd\x1b[31me")).toBe("abcde");
     expect(Array.from(cleanValue("v".repeat(3_000)))).toHaveLength(2_000);
@@ -688,6 +702,29 @@ describe("propose: exit codes and output", () => {
     expect(r.stdout).toEqual([]);
     expect(unlinked).toEqual([]);
     expect(r.stderr.at(-1)).toContain("it was left alone");
+  });
+
+  it("[INV-19] says the file is gone, and deletes nothing, when it disappeared before the cleanup", async () => {
+    const root = repo();
+    const draft = join(root, DRAFT);
+    let opened = false;
+    const unlinked: string[] = [];
+    const r = await run(root, agentReturns(ok), {
+      deps: {
+        open: async () => {
+          opened = true;
+          return { stat: async () => ({ dev: 7, ino: 42 }), write: async () => Promise.reject(Object.assign(new Error("full"), { code: "ENOSPC" })), sync: async () => {}, close: async () => {} };
+        },
+        lstat: async (path) => (path === draft && opened ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : lstat(path)),
+        unlink: async (path) => {
+          unlinked.push(path);
+        },
+      },
+    });
+    expect(r.exitCode).toBe(2);
+    expect(r.stdout).toEqual([]);
+    expect(unlinked).toEqual([]);
+    expect(r.stderr.at(-1)).toBe("  The partly written file is no longer there. Nothing else in the repository was changed.");
   });
 
   it("[INV-20] --json: exactly the E03 report of the drafted rules in draft order, the file written, one ✔ line on stderr", async () => {
