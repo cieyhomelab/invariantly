@@ -587,38 +587,69 @@ describe("check with a JS lexical fault", () => {
     ``,
   ].join("\n");
 
-  it("[INV-07] withholds coverage from a JSX file whose text holds an apostrophe (issue #76)", async () => {
-    const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": issue76 });
-    expect(result.ok).toBe(false);
-    expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
-    expect(result.links.filter((l) => l.id === "INV-01" && (l.test === "unrelated helper test" || l.test === "y"))).toEqual([]);
-    expect(result.links).toEqual([]);
-    expect(result.warnings).toEqual([
-      {
-        code: "lexical-fault",
-        message: "ui.test.tsx:3:18: unterminated string; this file supplies no coverage",
-        path: "ui.test.tsx",
-        line: 3,
-      },
-    ]);
-    expect(warnings).toEqual([result.warnings[0]!.message]);
-  });
+  // Maintainer decision (2026-12-11): in files read as JSX, an apostrophe in JSX text is
+  // plain text, so the #76 reproduction links correctly; in .ts/.mts/.cts, where JSX is not read, it still fails closed.
+  it.each(["ui.test.tsx", "ui.test.jsx", "ui.test.js", "ui.test.mjs", "ui.test.cjs"])(
+    "[INV-07] reads a JSX file whose text holds an apostrophe with correct links (issue #76): %s",
+    async (name) => {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: issue76 });
+      expect(warnings).toEqual([]);
+      expect(result.ok).toBe(false);
+      expect(result.untested).toEqual([
+        { id: "INV-01", path: "/rules/0", skipped: 1 },
+        { id: "INV-02", path: "/rules/1", skipped: 1 },
+      ]);
+      expect(result.links.filter((l) => l.test === "unrelated helper test")).toEqual([]);
+      expect(result.links).toEqual([
+        { id: "INV-01", file: name, line: 2, test: "shows text", active: false },
+        { id: "INV-02", file: name, line: 8, test: "y", active: false },
+      ]);
+    },
+  );
 
-  it("[INV-07] withholds coverage from the single-line variant of issue #76", async () => {
-    const { result } = await run(["INV-01", "INV-02"], { "ui.test.tsx": issue76.replace(/\n\s*/g, " ") });
-    expect(result.ok).toBe(false);
-    expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
-    expect(result.links.filter((l) => l.id === "INV-01" && (l.test === "unrelated helper test" || l.test === "y"))).toEqual([]);
-    expect(result.links).toEqual([]);
-    expect(result.warnings).toEqual([
-      {
-        code: "lexical-fault",
-        message: expect.stringMatching(/^ui\.test\.tsx:1:\d+: unterminated string; this file supplies no coverage$/),
-        path: "ui.test.tsx",
-        line: 1,
-      },
-    ]);
-  });
+  it.each(["ui.test.ts", "ui.test.mts", "ui.test.cts"])(
+    "[INV-07] still withholds coverage from the issue #76 file where JSX is not read: %s",
+    async (name) => {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: issue76 });
+      expect(result.ok).toBe(false);
+      expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
+      expect(result.links).toEqual([]);
+      expect(result.warnings).toEqual([
+        { code: "lexical-fault", message: `${name}:3:18: unterminated string; this file supplies no coverage`, path: name, line: 3 },
+      ]);
+      expect(warnings).toEqual([result.warnings[0]!.message]);
+    },
+  );
+
+  it.each(["ui.test.tsx", "ui.test.jsx", "ui.test.js", "ui.test.mjs", "ui.test.cjs"])(
+    "[INV-07] reads the single-line variant of issue #76 with correct links: %s",
+    async (name) => {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: issue76.replace(/\n\s*/g, " ") });
+      expect(warnings).toEqual([]);
+      expect(result.ok).toBe(false);
+      expect(result.untested.map((r) => `${r.id}:${r.skipped}`)).toEqual(["INV-01:1", "INV-02:1"]);
+      expect(result.links.filter((l) => l.test === "unrelated helper test")).toEqual([]);
+      expect(result.links.map((l) => `${l.id}:${l.test}:${l.active}`)).toEqual(["INV-01:shows text:false", "INV-02:y:false"]);
+    },
+  );
+
+  it.each(["ui.test.ts", "ui.test.mts", "ui.test.cts"])(
+    "[INV-07] still withholds coverage from the single-line variant of issue #76 where JSX is not read: %s",
+    async (name) => {
+      const { result } = await run(["INV-01", "INV-02"], { [name]: issue76.replace(/\n\s*/g, " ") });
+      expect(result.ok).toBe(false);
+      expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
+      expect(result.links).toEqual([]);
+      expect(result.warnings).toEqual([
+        {
+          code: "lexical-fault",
+          message: expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")}:1:\\d+: unterminated string; this file supplies no coverage$`)),
+          path: name,
+          line: 1,
+        },
+      ]);
+    },
+  );
 
   it("[INV-07] withholds coverage from a test file it cannot tokenize, and only from that file", async () => {
     const { result, warnings } = await run(["INV-01", "INV-02"], {
@@ -717,29 +748,61 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
     `describe("[INV-01] a", () => { render(<p>don't</p>); it.skip("x", () => {}); }); ` +
     `describe("b", () => { render(<p>won't</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`;
 
+  // Exit code of `invariantly check` on the registry `run` just wrote (the last repo created).
+  const exitCode = (registryFile: string) =>
+    spawnSync(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url)), "check", registryFile], { encoding: "utf8" }).status;
+  const runWithExit = async (ids: string[], files: Record<string, string>) => {
+    const file = repo(ids, files);
+    const warnings: string[] = [];
+    const result = await checkFile(file, schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings, exit: exitCode(file) };
+  };
+
   it.each(["ui.test.tsx", "ui.test.jsx", "ui.test.js"])(
     "[INV-07] the single-line reproduction of issue #81 gives no false link (%s)",
     async (name) => {
-      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: singleLine });
+      const { result, warnings, exit } = await runWithExit(["INV-01", "INV-02"], { [name]: singleLine });
       notLinkedToY(result);
-      expect(result.links).toEqual([]);
-      expect(warnings).toEqual([`${name}:1:45: quote directly after "don"; this file supplies no coverage`]);
+      expect(exit).toBe(1);
+      expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+      expect(result.links).toEqual([
+        { id: "INV-01", file: name, line: 1, test: "x", active: false },
+        { id: "INV-02", file: name, line: 1, test: "[INV-02] z", active: true },
+      ]);
+      expect(warnings).toEqual([]);
     },
   );
 
+  const multiLine = [
+    `describe("[INV-01] a", () => {`,
+    `  render(<p>don't</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>won't</p>);`,
+    `  it("y", () => {});`,
+    `});`,
+    `it("[INV-02] z", () => {});`,
+    ``,
+  ].join("\n");
+
   it("[INV-07] the multi-line variant of issue #81 gives no false link", async () => {
-    const source = [
-      `describe("[INV-01] a", () => {`,
-      `  render(<p>don't</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>won't</p>);`,
-      `  it("y", () => {});`,
-      `});`,
-      `it("[INV-02] z", () => {});`,
-      ``,
-    ].join("\n");
-    const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": source });
+    const { result, warnings, exit } = await runWithExit(["INV-01", "INV-02"], { "ui.test.tsx": multiLine });
     notLinkedToY(result);
+    expect(exit).toBe(1);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.links).toEqual([
+      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "x", active: false },
+      { id: "INV-02", file: "ui.test.tsx", line: 5, test: "[INV-02] z", active: true },
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ["single-line", singleLine, `ui.test.ts:1:45: quote directly after "don"; this file supplies no coverage`],
+    ["multi-line", multiLine, `ui.test.ts:2:16: quote directly after "don"; this file supplies no coverage`],
+  ])("[INV-07] the %s reproduction of issue #81 still fails closed in .ts, where JSX is not read", async (_label, source, message) => {
+    const { result, warnings, exit } = await runWithExit(["INV-01", "INV-02"], { "ui.test.ts": source });
+    expect(exit).toBe(1);
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
     expect(result.links).toEqual([]);
-    expect(warnings).toEqual([`ui.test.tsx:2:16: quote directly after "don"; this file supplies no coverage`]);
+    expect(warnings).toEqual([message]);
   });
 
   it("[INV-07] the <Text value=x>don't</Text> … t('won't') variant of issue #81 gives no false link", async () => {
@@ -910,6 +973,87 @@ describe("check reads JSX in .js, .mjs and .cjs test files", () => {
       const { result, warnings } = await run(["INV-01"], { [name]: `it("[INV-01] a", () => {\n  const n = <number>value;\n  expect(n).toBe(1);\n});\n` });
       expect(warnings).toEqual([]);
       expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+    }
+  });
+});
+
+describe("check reads quotes in JSX text as text", () => {
+  const JSX_FILES = ["ui.test.tsx", "ui.test.jsx", "ui.test.js", "ui.test.mjs", "ui.test.cjs"];
+  const run = async (ids: string[], files: Record<string, string>) => {
+    const file = repo(ids, files);
+    const warnings: string[] = [];
+    const result = await checkFile(file, schema, { warn: (m) => warnings.push(m) });
+    const exit = spawnSync(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url)), "check", file], { encoding: "utf8" }).status;
+    return { result, warnings, exit };
+  };
+  const lines = (...l: string[]) => [...l, ""].join("\n");
+
+  // Every false-green reproduction from #76, #81 and #83 (and the PR #80/#81 review variants). In each, INV-01 is
+  // guarded only by skipped tests; a false green linked a later, unrelated active test to it.
+  const issue76 = lines(
+    `describe("[INV-01] banner", () => {`, `  it.skip("shows text", () => {`, `    render(<p>don't panic</p>);`, `  });`, `});`,
+    ``, `describe("[INV-02] other", () => {`, `  it.skip("y", () => {});`, `});`, ``, `it("unrelated helper test", () => {`, `  expect(1).toBe(1);`, `});`,
+  );
+  const reproductions: [string, string][] = [
+    ["#76 multi-line apostrophe", issue76],
+    ["#76 single-line apostrophe", issue76.replace(/\n\s*/g, " ")],
+    ["PR #80 JSX without an apostrophe", lines(`describe("[INV-01] a", () => {`, `  it.skip("x", () => { render(<p>hello</p>); });`, `});`, `it("[INV-02] other", () => {});`, `it("unrelated helper test", () => {});`)],
+    ["#81 paired quotes, single line", `describe("[INV-01] a", () => { render(<p>don't</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>won't</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`],
+    ["#81 paired quotes, multi-line", lines(`describe("[INV-01] a", () => {`, `  render(<p>don't</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>won't</p>);`, `  it("y", () => {});`, `});`, `it("[INV-02] z", () => {});`)],
+    ["#81 <Text value=x>don't</Text> … t('won't')", lines(`describe("[INV-01] a", () => {`, `  render(<Text value=x>don't</Text>); it.skip("x", () => {}); }); describe("b", () => { t('won't');`, `  it("y", () => {});`, `});`, `it("[INV-02] z", () => {});`)],
+    ["#81 backticks across two suites", lines(`describe("[INV-01] a", () => {`, "  render(<p>press `Enter</p>);", `  it.skip("x", () => {});`, `});`, `describe("b", () => {`, "  render(<p>or `Esc</p>);", `  it("y", () => {});`, `});`, `it("[INV-02] z", () => {});`)],
+    ["#83 paired quotes after spaces", `describe("[INV-01] a", () => { render(<p>rock 'n roll</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>'cause</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`],
+    ["#83 double quotes after spaces", `describe("[INV-01] a", () => { render(<p>say "hi</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>"bye</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`],
+  ];
+  const cases = reproductions.flatMap(([label, source]) => JSX_FILES.map((name) => [label, name, source] as const));
+
+  it.each(cases)("[INV-07] the %s reproduction stays non-green in %s", async (_label, name, source) => {
+    const { result, exit } = await run(["INV-01", "INV-02"], { [name]: source });
+    expect(exit).toBe(1);
+    expect(result.ok).toBe(false);
+    expect(result.untested.map((r) => r.id)).toContain("INV-01");
+    expect(result.links.filter((l) => l.id === "INV-01" && l.active)).toEqual([]);
+  });
+
+  it.each(JSX_FILES)("[INV-07] a React Testing Library test with quotes, brackets, & and // in JSX text keeps its coverage: %s", async (name) => {
+    const source = lines(
+      `import { render, screen } from "@testing-library/react";`,
+      ``,
+      `describe("[INV-01] checkout banner", () => {`,
+      `  it("shows the warning", () => {`,
+      `    render(`,
+      `      <Banner kind="warning" title='Heads up'>`,
+      `        <p>Don't stop now, it's almost done.</p>`,
+      `        <p>Press "Pay" to finish (5) items & save</p>`,
+      `        <a href="https://example.com/help">https://example.com/help // docs</a>`,
+      `        <span>{count > 1 ? "items" : 'item'}</span>`,
+      `      </Banner>,`,
+      `    );`,
+      `    expect(screen.getByText(/don't stop/i)).toBeTruthy();`,
+      `  });`,
+      `});`,
+      ``,
+      `it("[INV-02] renders the footer", () => {`,
+      `  render(<footer>We're here: Mon–Fri (9–17) & "on call"</footer>);`,
+      `});`,
+    );
+    const { result, warnings, exit } = await run(["INV-01", "INV-02"], { [name]: source });
+    expect(warnings).toEqual([]);
+    expect(exit).toBe(0);
+    expect(result.links).toEqual([
+      { id: "INV-01", file: name, line: 4, test: "shows the warning", active: true },
+      { id: "INV-02", file: name, line: 17, test: "[INV-02] renders the footer", active: true },
+    ]);
+  });
+
+  it.each([
+    ["a JSX attribute expression", `it("[INV-01] a", () => { render(<p title={don't}>x</p>); });\n`],
+    ["a {…} container in JSX text", `it("[INV-01] a", () => { render(<p>{won't}</p>); });\n`],
+  ])("[INV-07] still faults on a quote directly after a word in %s", async (_label, source) => {
+    for (const name of ["ui.test.tsx", "ui.test.js"]) {
+      const { result, warnings } = await run(["INV-01"], { [name]: source });
+      expect(result.links).toEqual([]);
+      expect(warnings).toEqual([expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")}:1:\\d+: .+; this file supplies no coverage$`))]);
     }
   });
 });
