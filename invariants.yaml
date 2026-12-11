@@ -85,7 +85,45 @@ rules:
     rationale: "A tool that touched agent credentials could leak a user's subscription session or breach the provider's terms; this boundary must hold for every agent command, starting with doctor."
     status: approved
     check: integration
-    components: [packages/cli/src/doctor.ts, packages/cli/src/index.ts]
+    components: [packages/cli/src/doctor.ts, packages/cli/src/index.ts, packages/cli/src/runner.ts]
+  # INV-12 to INV-16 guard the claude runner (issue #69, E03-S02-T01; .ai/specs/2026-12-11-claude-runner.md);
+  # added with their [INV-NN] tests in the runner implementation PR, with INV-11's runner.ts component;
+  # a maintainer approves them there.
+  - id: INV-12
+    statement: "Agent commands never start an agent CLI when CI is set (to anything but empty, false or 0); they exit 2."
+    source: "Issue #69 (E03-S02-T01), #68 AC7/AC9; product brief R02, R03, D31"
+    rationale: "Agent runs in CI would use a personal provider session on shared infrastructure and put an AI call into the CI path."
+    status: approved
+    check: integration
+    components: [packages/cli/src/runner.ts]
+  - id: INV-13
+    statement: "The agent runner writes no file, starts the agent with read-only tools only (no shell, file-writing, web or MCP tools, no repository-controlled CLI settings), and treats its output as data that is schema-validated and never executed."
+    source: "Issue #69; #68 AC3–AC5; product brief R04, D14"
+    rationale: "Agents run on repositories that may not be trusted before the sandbox exists; analyze and propose rely on the runner leaving the repository untouched."
+    status: approved
+    check: integration
+    components: [packages/cli/src/runner.ts, packages/cli/src/candidates.ts]
+  - id: INV-14
+    statement: "The agent runner runs one agent at a time by default and never more than two at once, and starts each agent at most once."
+    source: "Issue #69; #68 AC6; product brief R02, D31"
+    rationale: "Bounded, non-retrying use of the user's own CLI is part of the provider-terms reading D31 rests on."
+    status: approved
+    check: integration
+    components: [packages/cli/src/runner.ts]
+  - id: INV-15
+    statement: "invariantly's docs, help text and CLI messages never promise, recommend or advertise subscription use of an agent CLI, and the README says the user is responsible for staying within their own agreement with the provider."
+    source: "Issue #69; product brief D31"
+    rationale: "D31 lets the runner start the user's CLI only on the condition that invariantly does not promote subscription use."
+    status: approved
+    check: example
+    components: [README.md, packages/cli/src/runner.ts, packages/cli/src/doctor.ts, packages/cli/src/index.ts]
+  - id: INV-16
+    statement: "The agent runner maps every outcome to exit 0 (candidates produced), 1 (the agent ran but its output is empty, invalid or used a refused tool) or 2 (usage or environment error, including a timeout), stops an agent at its timeout, and prints only its own failure messages, never the agent's text."
+    source: "Issue #69; #66 owner answers of 2026-12-10; #68 AC7, #70 AC7"
+    rationale: "analyze and propose share these codes and the --json shape; scripts depend on them, and agent text printed raw could carry terminal escapes or injected instructions."
+    status: approved
+    check: example
+    components: [packages/cli/src/runner.ts, packages/cli/src/candidates.ts]
 
 contract_paths:
   - invariants.yaml
@@ -95,5 +133,6 @@ contract_paths:
   - packages/cli/src/git.ts
   - packages/cli/src/base.ts
   - packages/cli/src/doctor.ts
+  - packages/cli/src/runner.ts
   - action.yml
   - action/**

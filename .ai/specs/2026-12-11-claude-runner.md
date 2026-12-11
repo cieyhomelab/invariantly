@@ -289,14 +289,14 @@ Because `runner.ts` and `invariants.yaml` are contract paths, **the implementati
     source: "Issue #69; product brief D31"
     rationale: "D31 lets the runner start the user's CLI only on the condition that invariantly does not promote subscription use."
     status: approved
-    check: unit
+    check: example
     components: [README.md, packages/cli/src/runner.ts, packages/cli/src/doctor.ts, packages/cli/src/index.ts]
   - id: INV-16
     statement: "The agent runner maps every outcome to exit 0 (candidates produced), 1 (the agent ran but its output is empty, invalid or used a refused tool) or 2 (usage or environment error, including a timeout), stops an agent at its timeout, and prints only its own failure messages, never the agent's text."
     source: "Issue #69; #66 owner answers of 2026-12-10; #68 AC7, #70 AC7"
     rationale: "analyze and propose share these codes and the --json shape; scripts depend on them, and agent text printed raw could carry terminal escapes or injected instructions."
     status: approved
-    check: unit
+    check: example
     components: [packages/cli/src/runner.ts, packages/cli/src/candidates.ts]
 ```
 
