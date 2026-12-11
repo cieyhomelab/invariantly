@@ -1,7 +1,9 @@
 // Preload for the [INV-11] tests: `node --import ./fs-trace.mjs …`.
 // Wraps the public `fs` and `fs/promises` calls that open, read, copy, stat, access
 // or list a path, or write, move or delete one (kind "write"), and appends one JSON
-// line `{ kind, call, path, dest? }` per call to the file named by INVARIANTLY_FS_TRACE.
+// line `{ kind, call, path, dest?, flags? }` per call to the file named by INVARIANTLY_FS_TRACE.
+// `flags` is the second argument of `open` / `openSync` (fs and fs/promises) when it is a
+// string or a number; no other entry carries it.
 // It also records every child process the traced process starts, as
 // `{ kind: "spawn", call, path, args }`.
 // It sees the traced process only: not native code, not Node's internal module
@@ -25,11 +27,12 @@ const toPath = (target) => {
   return null; // a file descriptor or a handle: the open that produced it was traced
 };
 
-const record = (kind, call, target, dest) => {
+const record = (kind, call, target, dest, flags) => {
   const path = toPath(target);
   if (path === null) return;
   const entry = { kind, call, path };
   if (dest !== undefined) entry.dest = toPath(dest);
+  if (typeof flags === "string" || typeof flags === "number") entry.flags = flags;
   fs.writeSync(traceFd, `${JSON.stringify(entry)}\n`);
 };
 
@@ -56,7 +59,7 @@ const wrap = (target, calls) => {
       const original = target[name];
       if (typeof original !== "function") continue;
       target[name] = function traced(...args) {
-        record(kind, name, args[0], kind === "copy" ? args[1] : undefined);
+        record(kind, name, args[0], kind === "copy" ? args[1] : undefined, name === "open" || name === "openSync" ? args[1] : undefined);
         return original.apply(this, args);
       };
     }
