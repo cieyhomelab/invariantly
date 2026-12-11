@@ -4,7 +4,8 @@
 // and environment it sees are exactly what invariantly passed.
 //
 // State lives in `$INVARIANTLY_TEST_ROOT/fake/`:
-// - `scenario.json`: `{ "default": "<scenario>", "byPrompt": { "<prompt>": "<scenario>" }, "delayMs": 0 }`
+// - `scenario.json`: `{ "default": "<scenario>", "byPrompt": { "<prompt>": "<scenario>" }, "delayMs": 0,
+//   "waitFor": { "<prompt>": "<peer prompt>" }, "waitForMs": 10000 }`
 // - `record.jsonl`: one `{ id, argv, env, cwd, stdin, startedAt }` line per start, then
 //   `{ id, endedAt }` when it ends on its own.
 // Scenarios: ok, ok-empty, garbage, no-structured, bad-candidate, not-signed-in,
@@ -98,4 +99,34 @@ const finish = () => {
   process.stdout.write(text, () => ended(code));
 };
 
-setTimeout(finish, delayMs);
+// `waitFor: { "<prompt>": "<peer prompt>" }` holds this run back until the peer's
+// start line is in record.jsonl, so an ordering a test depends on does not hang on
+// process start-up times. Bounded by `waitForMs` (default 10 s); when the bound is
+// reached it records `{ id, waitTimedOut: "<peer>" }`, which tests assert is absent.
+const peer = config.waitFor?.[stdin];
+if (peer === undefined) {
+  setTimeout(finish, delayMs);
+} else {
+  const deadline = Date.now() + (config.waitForMs ?? 10_000);
+  const peerStarted = () =>
+    readFileSync(recordFile, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .some((line) => {
+        try {
+          const entry = JSON.parse(line);
+          return Array.isArray(entry.argv) && entry.argv[0] === "-p" && entry.stdin === peer;
+        } catch {
+          return false; // a line another fake is still appending
+        }
+      });
+  const poll = () => {
+    if (peerStarted()) return setTimeout(finish, delayMs);
+    if (Date.now() >= deadline) {
+      record({ id, waitTimedOut: peer });
+      return setTimeout(finish, delayMs);
+    }
+    setTimeout(poll, 10);
+  };
+  poll();
+}

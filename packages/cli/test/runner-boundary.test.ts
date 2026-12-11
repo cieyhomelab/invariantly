@@ -55,7 +55,7 @@ function installedPackageDirs(): string[] {
 }
 
 /** A temporary root with a fake `claude` in `bin/`, a sentinel HOME and a git repository. */
-function setup(scenario: { default?: string; byPrompt?: Record<string, string>; delayMs?: number } = {}) {
+function setup(scenario: { default?: string; byPrompt?: Record<string, string>; delayMs?: number; waitFor?: Record<string, string>; waitForMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "invariantly-runner-")));
   const bin = join(root, "bin");
   const empty = join(root, "empty-bin");
@@ -118,6 +118,12 @@ function starts(root: string): Start[] {
   return lines.filter((l) => "argv" in l).map((l) => ({ ...l, endedAt: ends.get(l.id) }));
 }
 const agentStarts = (root: string) => starts(root).filter((s) => s.argv[0] === "-p");
+/** Peers a fake gave up waiting for (`waitFor` in scenario.json); a test that orders runs expects none. */
+function waitTimeouts(root: string): string[] {
+  const file = join(root, "fake", "record.jsonl");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => "waitTimedOut" in l).map((l) => l.waitTimedOut);
+}
 
 /** Most agent runs alive at one moment, from the fake's own start/end timestamps. */
 function maxOverlap(runs: Start[]) {
@@ -310,8 +316,11 @@ describe("runner parallelism and retries", () => {
   });
 
   it("[INV-14] fails fast: stops the running agent, starts no further job, reports the first failure", () => {
-    const t = setup({ byPrompt: { a: "crash", b: "hang", c: "ok" } });
+    // "a" crashes only after "b" has recorded its start, so "b" is always running when
+    // the runner stops it; without this, "a" can crash before "b"'s fake has started up.
+    const t = setup({ byPrompt: { a: "crash", b: "hang", c: "ok" }, waitFor: { a: "b" } });
     const r = run(t, buildPath(t.root, t.bin), { jobs: [job("a"), job("b"), job("c")], options: { parallel: 2, timeoutMs: 60_000 } });
+    expect(waitTimeouts(t.root)).toEqual([]);
     expect(r.results[0]!.result.failure).toMatchObject({ kind: "agent-error", job: 0 });
     const runs = agentStarts(t.root);
     expect(runs.map((s) => s.stdin).sort()).toEqual(["a", "b"]);
