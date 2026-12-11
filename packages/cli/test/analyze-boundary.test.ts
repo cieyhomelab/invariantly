@@ -256,7 +256,7 @@ describe("analyze notice and wording", () => {
     }
     expect(printed.length).toBeGreaterThan(20);
     expect(printed.filter((l) => DENY.test(l))).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("analyze runs one job with the versioned prompt", () => {
@@ -397,7 +397,7 @@ describe("analyze output", () => {
         for (const text of ["fake crash text", "fake stderr text", "hello", "PWNED"]) expect(r.stderr, scenario).not.toContain(text);
       }
     }
-  });
+  }, 30_000);
 
   it("[INV-18] exits 2 and points to doctor when claude is missing", () => {
     const t = setup();

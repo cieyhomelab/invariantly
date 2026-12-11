@@ -62,8 +62,12 @@ Source: .ai/specs/2026-12-11-propose.md
 `propose` SHALL drop every candidate whose normalised statement (Q2) equals that of a rule in `invariants.yaml` (any status) or of an earlier candidate, with a `statement-covered` or `statement-repeated` warning, whatever the agent was told. No draft id SHALL equal an id in `invariants.yaml`.
 
 ### Scenario: Covered statements ignored
-- WHEN the fake returns a candidate whose statement is an existing `approved` rule's statement with different case, extra spaces and a trailing period, one equal to a `to-confirm` rule's statement, the same new statement twice, and two new statements
+- WHEN the fake returns a candidate whose statement is an existing `approved` rule's statement with extra spaces and without its trailing period, one equal to a `to-confirm` rule's statement, the same new statement twice, and two new statements
 - THEN the draft holds exactly the two new statements and the first copy of the repeated one, `warnings[]` holds two `statement-covered` entries naming the existing ids and one `statement-repeated` entry, and no draft id is in the registry
+
+##### Scenario: Case is kept (#98)
+- WHEN two candidates' statements are `The JSON field "ID" is required.` and `The JSON field "id" is required.`, or a candidate's statement differs from a registry rule's only in case
+- THEN neither is dropped as `statement-repeated` or `statement-covered`
 
 Source: .ai/specs/2026-12-11-propose.md
 
@@ -88,7 +92,7 @@ The draft SHALL be a format-v0 registry built only through the `yaml` `Document`
 - THEN the draft parses to exactly the built object (one rule per kept candidate, `version: 0`, and the parsed `id` fields are exactly the assigned ids, with no `INV-98` or `INV-99` among them; the text may still appear inside a statement), every comment line starts with `#` after indentation, and `invariantly validate invariants.proposed.yaml` exits `0`
 
 ### Scenario: The in-memory check detects a bad draft (unit)
-- WHEN the step-11 checker is called directly on hand-corrupted pairs: a `text` whose parse differs from `data` (an extra rule), a `text` with a duplicate id, a rule with an empty `statement`, and an id already in the registry
+- WHEN the step-11 checker is called directly on hand-corrupted pairs: a `text` whose parse differs from `data` (an extra rule), a `text` with a duplicate id, a rule with an empty `statement`, an id already in the registry, and two rules with the same normalised statement (#98)
 - THEN it rejects each one and names the problem
 
 ### Scenario: Validation failure writes nothing (unit)
@@ -98,6 +102,10 @@ The draft SHALL be a format-v0 registry built only through the `yaml` `Document`
 ### Scenario: Empty after cleaning
 - WHEN one candidate's statement is only `\x1b[2J\u0007` and another candidate is normal
 - THEN the first is dropped with a `value-empty` warning, the draft holds the second, and the exit is `0`
+
+##### Scenario: Too long after cleaning (#98)
+- WHEN a candidate's `statement`, `source` or `rationale` is longer than 2 000 characters after the Q6 value cleaning, including two statements that differ only after character 2 000
+- THEN each such candidate is dropped with `value-too-long: candidate <n>: <field> is longer than 2000 characters; dropped` before the statement filter, it is counted in the human "removed before writing" line, a value of exactly 2 000 characters is kept whole, and no value in the draft is cut
 
 Source: .ai/specs/2026-12-11-propose.md
 

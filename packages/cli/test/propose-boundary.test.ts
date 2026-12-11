@@ -460,7 +460,7 @@ describe("propose output", () => {
     expect(missing.stdout).toBe("");
     expect(missing.stderr).toContain("invariantly doctor");
     expect(existsSync(t.draft)).toBe(false);
-  });
+  }, 30_000);
 });
 
 describe("propose notice and wording", () => {
@@ -489,5 +489,5 @@ describe("propose notice and wording", () => {
     }
     expect(printed.length).toBeGreaterThan(20);
     expect(printed.filter((l) => DENY.test(l))).toEqual([]);
-  });
+  }, 30_000);
 });

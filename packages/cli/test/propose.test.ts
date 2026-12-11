@@ -18,6 +18,8 @@ import {
   cleanValue,
   commentText,
   DRAFT_FLAGS,
+  filterCandidates,
+  MAX_VALUE,
   MESSAGES,
   nextIds,
   normaliseStatement,
@@ -257,12 +259,14 @@ describe("ids", () => {
 });
 
 describe("statement normalisation and filter", () => {
-  it("normalises case, spaces, Unicode form, control characters and one trailing period", () => {
-    expect(normaliseStatement("  EVERY order is PAID   before\tit ships. ")).toBe("every order is paid before it ships");
-    expect(normaliseStatement("Every order is paid before it ships")).toBe("every order is paid before it ships");
+  it("[INV-19] normalises spaces, Unicode form, control characters and one trailing period, and keeps case (#98)", () => {
+    expect(normaliseStatement("  Every order is paid   before\tit ships. ")).toBe("Every order is paid before it ships");
+    expect(normaliseStatement("Every order is paid before it ships")).toBe("Every order is paid before it ships");
+    expect(normaliseStatement("EVERY order is PAID")).toBe("EVERY order is PAID");
+    expect(normaliseStatement('The JSON field "ID" is required.')).not.toBe(normaliseStatement('The JSON field "id" is required.'));
     expect(normaliseStatement("Café opens.")).toBe(normaliseStatement("Café opens"));
     expect(normaliseStatement("a\x1b[2Jb\u202ec")).toBe("abc");
-    expect(normaliseStatement("Ends here..")).toBe("ends here.");
+    expect(normaliseStatement("Ends here..")).toBe("Ends here.");
     expect(normaliseStatement("x".repeat(5_000))).toHaveLength(5_000);
   });
 
@@ -276,11 +280,11 @@ describe("statement normalisation and filter", () => {
     const r = await run(
       root,
       agentReturns([
-        candidate("  EVERY order is PAID   before it ships"),
+        candidate("  Every order is paid   before it ships"),
         candidate("Refunds never exceed the amount paid."),
         candidate("A draft is never overwritten."),
         candidate("Admins alone can delete a project."),
-        candidate("a draft is never overwritten"),
+        candidate("A draft  is never overwritten"),
         candidate("Exports keep their order."),
       ]),
       { json: true },
@@ -308,6 +312,73 @@ describe("statement normalisation and filter", () => {
       "value-empty: candidate 2: rationale is empty after removing control characters; dropped",
     ]);
     expect(draftOf(root).rules.map((rule) => rule.statement)).toEqual(["Kept."]);
+  });
+
+  it("[INV-19] keeps two statements that differ only in case: case can change a promise (#98 reproduction a)", () => {
+    const input = [candidate('The JSON field "ID" is required.'), candidate('The JSON field "id" is required.')];
+    const result = filterCandidates(input, undefined, (c) => input.indexOf(c) + 1);
+    expect(result.kept.map((c) => c.statement)).toEqual(['The JSON field "ID" is required.', 'The JSON field "id" is required.']);
+    expect(result.warnings).toEqual([]);
+    expect(result.removed).toEqual({ covered: 0, repeated: 0, empty: 0, tooLong: 0 });
+  });
+
+  it("[INV-19] a registry rule that differs only in case does not cover a candidate; spaces and a trailing period still do (#98)", async () => {
+    const root = repo({ "invariants.yaml": registryText([{ id: "INV-01", statement: 'The JSON field "ID" is required.' }]) });
+    const r = await run(root, agentReturns([candidate('The JSON field "id" is required.'), candidate('The JSON  field "ID" is required')]), { json: true });
+    expect(r.exitCode).toBe(0);
+    const doc = JSON.parse(r.stdout[0]!) as { candidates: Candidate[]; warnings: string[] };
+    expect(doc.warnings).toEqual(["statement-covered: candidate 2: same statement as INV-01 in invariants.yaml; dropped"]);
+    expect(draftOf(root).rules.map((rule) => [rule.id, rule.statement])).toEqual([["INV-02", 'The JSON field "id" is required.']]);
+  });
+
+  it("[INV-19] drops a candidate with a value longer than 2000 characters before dedup and never cuts a value (#98 reproduction b)", async () => {
+    expect(MAX_VALUE).toBe(2_000);
+    const longA = `${"x".repeat(2_100)} A.`;
+    const longB = `${"x".repeat(2_100)} B.`;
+    const atCap = `${"y".repeat(MAX_VALUE - 1)}.`;
+    const root = repo();
+    const r = await run(
+      root,
+      agentReturns([
+        candidate(longA),
+        candidate(longB),
+        candidate("Long source.", { source: `README.md${"s".repeat(MAX_VALUE)}` }),
+        candidate("Long rationale.", { rationale: "r".repeat(MAX_VALUE + 1) }),
+        candidate(atCap),
+        candidate("Short."),
+      ]),
+    );
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr.slice(4)).toEqual([
+      expect.stringMatching(/^⚠ source-(missing|unverified): candidate 3: /),
+      "⚠ value-too-long: candidate 1: statement is longer than 2000 characters; dropped",
+      "⚠ value-too-long: candidate 2: statement is longer than 2000 characters; dropped",
+      "⚠ value-too-long: candidate 3: source is longer than 2000 characters; dropped",
+      "⚠ value-too-long: candidate 4: rationale is longer than 2000 characters; dropped",
+    ]);
+    expect(r.stdout).toContain("  removed before writing: 4 longer than 2000 characters");
+    const rules = draftOf(root).rules;
+    expect(rules.map((rule) => rule.statement)).toEqual([atCap, "Short."]);
+    expect(Array.from(rules[0]!.statement)).toHaveLength(MAX_VALUE);
+    expect(readFileSync(join(root, DRAFT), "utf8")).not.toContain("…");
+  });
+
+  it("[INV-19] buildDraft writes long statements whole, so two that differ only at the end stay different (#98 reproduction b)", () => {
+    const longA = `${"x".repeat(2_100)} A.`;
+    const longB = `${"x".repeat(2_100)} B.`;
+    const { text, data } = buildDraft([candidate(longA), candidate(longB)], undefined, "v");
+    expect(data.rules.map((r) => r.statement)).toEqual([longA, longB]);
+    expect(text).not.toContain("…");
+    expect(checkDraft(text, data, [], SCHEMA)).toEqual([]);
+  });
+
+  it("[INV-20] exits 1 and writes nothing when every candidate is too long", async () => {
+    const root = repo();
+    const r = await run(root, agentReturns([candidate("z".repeat(MAX_VALUE + 1))]));
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toEqual([]);
+    expect(r.stderr.slice(4)).toEqual(["⚠ value-too-long: candidate 1: statement is longer than 2000 characters; dropped", ...MESSAGES.noneLeft()]);
+    expect(existsSync(join(root, DRAFT))).toBe(false);
   });
 });
 
@@ -419,7 +490,7 @@ describe("the draft", () => {
 
   it("cleans values and comment text without line separators", () => {
     expect(cleanValue("a\u2028b\u2029c\uFEFFd\x1b[31me")).toBe("abcde");
-    expect(Array.from(cleanValue("v".repeat(3_000)))).toHaveLength(2_000);
+    expect(cleanValue("v".repeat(3_000))).toBe("v".repeat(3_000));
     expect(commentText("x\ny\u2028z")).toBe("x yz");
     expect(Array.from(commentText("c".repeat(500)))).toHaveLength(200);
   });
@@ -443,6 +514,15 @@ describe("the draft", () => {
     expect(checkDraft(emptyText, emptyData, [], SCHEMA).map((p) => p.path)).toEqual(["/rules/0/statement"]);
 
     expect(checkDraft(text, data, ["INV-02"], SCHEMA)).toEqual([{ path: "/rules/1/id", message: "id INV-02 is already in invariants.yaml" }]);
+  });
+
+  it("[INV-19] the step-11 checker rejects a draft with two rules that have the same statement (#98)", () => {
+    const same = buildDraft([candidate("Same."), candidate("Other."), candidate("Same.")], undefined, "v");
+    expect(checkDraft(same.text, same.data, [], SCHEMA)).toEqual([{ path: "/rules/2/statement", message: "same statement as /rules/0/statement" }]);
+    const cosmetic = buildDraft([candidate("Same  words."), candidate("Same words")], undefined, "v");
+    expect(checkDraft(cosmetic.text, cosmetic.data, [], SCHEMA)).toEqual([{ path: "/rules/1/statement", message: "same statement as /rules/0/statement" }]);
+    const cased = buildDraft([candidate('Field "ID".'), candidate('Field "id".')], undefined, "v");
+    expect(checkDraft(cased.text, cased.data, [], SCHEMA)).toEqual([]);
   });
 });
 
@@ -583,7 +663,7 @@ describe("propose: exit codes and output", () => {
   it("[INV-20] exits 1 with stdout empty and no file when every candidate is dropped", async () => {
     const root = repo({ "invariants.yaml": registryText([{ id: "INV-01", statement: "Old." }]) });
     for (const json of [true, false]) {
-      const r = await run(root, agentReturns([candidate("A.", { source: "../x.md" }), candidate("\x07"), candidate("old"), candidate("New.", { source: "/etc/passwd" })]), { json });
+      const r = await run(root, agentReturns([candidate("A.", { source: "../x.md" }), candidate("\x07"), candidate("Old"), candidate("New.", { source: "/etc/passwd" })]), { json });
       expect(r.exitCode).toBe(1);
       expect(r.stdout).toEqual([]);
       expect(r.stderr.slice(4)).toEqual([
@@ -757,7 +837,7 @@ describe("propose: exit codes and output", () => {
     const input = [
       candidate("D7.", { lens: "7" }),
       candidate("C2.", { sourceKind: "code-only", lens: "2" }),
-      candidate("old"),
+      candidate("Old"),
       candidate("D7.", { lens: "7" }),
       candidate("Out.", { source: "/etc/x" }),
       candidate("CX.", { sourceKind: "code-only", lens: "free text" }),
