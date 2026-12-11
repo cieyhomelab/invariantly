@@ -293,13 +293,16 @@ export function findTests(source: string, options: ScanOptions = {}): FoundTest[
 }
 
 export interface ScanOptions {
-  /** Read JSX elements and their text (`.tsx` and `.jsx` files); see `isJsxPath`. */
+  /** Read JSX elements and their text (`.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` files); see `isJsxPath`. */
   jsx?: boolean;
 }
 
-/** True for a file whose JSX text the scanner reads as text: `.tsx` and `.jsx`. */
+/**
+ * True for a file whose JSX elements the scanner reads as JSX: `.tsx`, `.jsx`, and `.js`, `.mjs`, `.cjs`,
+ * which often hold JSX too. Not `.ts`, `.mts` or `.cts`, where `<T>x` is a type assertion.
+ */
 export function isJsxPath(path: string): boolean {
-  return /\.[jt]sx$/.test(path);
+  return /\.(?:[jt]sx|[mc]?js)$/.test(path);
 }
 
 export interface JsScan {
