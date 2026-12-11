@@ -13,7 +13,7 @@ invariantly turns the promises an application makes ("an order is never shipped 
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands will use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet. Repository analysis with agents, test generation and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet, and so is `analyze`, a read-only preview of the candidate rules an agent finds in a repository; it reaches npm with the next release. Proposing a registry, test generation and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -69,7 +69,7 @@ The result is advisory: it never changes the exit code. This is an interim setti
 npx @invariantly/cli doctor
 ```
 
-The planned agent commands (`analyze`, `propose`) will run the `claude` CLI you installed and signed in to yourself. `doctor` tells you up front whether that CLI is there and starts: it looks for an executable `claude` in the absolute entries of your `PATH` (relative entries such as `.` are skipped), runs it once as `claude --version` with no input and a 10-second timeout, and prints the version line and the path it ran:
+The agent commands (`analyze`, and the planned `propose`) run the `claude` CLI you installed and signed in to yourself. `doctor` tells you up front whether that CLI is there and starts: it looks for an executable `claude` in the absolute entries of your `PATH` (relative entries such as `.` are skipped), runs it once as `claude --version` with no input and a 10-second timeout, and prints the version line and the path it ran:
 
 ```text
 ✔ Claude CLI starts — 2.1.211 (Claude Code) at /usr/local/bin/claude
@@ -80,9 +80,28 @@ The planned agent commands (`analyze`, `propose`) will run the `claude` CLI you 
 
 Exit codes: `0` the Claude CLI starts, `2` usage error, `claude` missing or not usable (non-zero exit, timeout, no version line), `CI` set, or native Windows. `doctor` does not use `1` and takes no file and no `--json`.
 
-### How the planned agent commands will run `claude`
+### Preview the candidate rules an agent finds: `analyze`
 
-> **Planned.** No command uses this yet; the planned `analyze` and `propose` commands will. Nothing below changes what the current release does.
+> **On `main`, not in an npm release yet.** `analyze` is in the code on `main` and will reach users with the next npm release; `@invariantly/cli@0.0.4` does not have it. To try it before then, build the CLI from a clone (`pnpm install && pnpm --filter @invariantly/cli run build`) and run `node packages/cli/dist/index.js analyze`.
+
+```bash
+invariantly analyze [dir] [--json]
+```
+
+`analyze` asks one agent, read-only, which promises the repository already makes, in its docs and in its code, and prints them as candidate rules. It writes nothing: no registry, no draft file, nothing in the repository or anywhere else (rule INV-17). The output is a draft for you to review, not a verified list: the agent can miss rules, and rules it missed must come from you.
+
+- **What it analyses.** The git work tree that contains `[dir]` (default: the current directory), from its root. A directory outside a git repository, a repository the built-in reader cannot read (SHA-256 or reftable), or a repository holding nothing but `.git` exits `2` without starting an agent.
+- **What is sent where.** Before the agent starts, `analyze` prints a notice to stderr naming the repository. The agent reads files in it and sends their content to the model provider through your own `claude` CLI; you are responsible for staying within your own agreement with the provider. There is no confirmation prompt.
+- **One agent, bounded.** One agent job with all seven lenses of the prompt, never retried, stopped after 15 minutes. Each run is one agent session of your own CLI. It does not run in CI.
+- **The prompt is versioned.** The prompt ships in the package (`dist/prompts/candidates-v3.md`). `promptVersion` in the output is `candidates-v3+` followed by the first 12 hex digits of the prompt file's SHA-256, so two outputs with the same `promptVersion` came from the same prompt.
+- **Sources are checked, never opened.** Each candidate names the file its promise comes from. A source outside the repository (an absolute path, a drive letter, a path that leaves the root, a backslash or a control character) is dropped with a `source-outside` warning, without any file-system call. A source inside the repository is checked with `lstat` one segment at a time and never opened or followed: a missing one is kept with a `source-missing` warning, one that goes through a symbolic link is kept with a `source-unverified` warning. `evidence` items are shown as text and not checked.
+- **Output.** Human output lists each candidate (statement, source, lens, why, evidence) on stdout, with control and bidirectional characters removed and long fields cut to 2 000 characters; warnings go to stderr as `⚠ <warning>`. With `--json`, stdout is one document: `schemaVersion` (`1`), `promptVersion`, `candidates[]` (`statement`, `source`, `sourceKind`, `evidence[]`, `rationale`, `lens`, the agent's strings unchanged) and `warnings[]` (strings that start with a code: `source-outside`, `source-missing`, `source-unverified`; ignore codes you do not know). On any failure stdout is empty, with or without `--json`.
+
+Exit codes (rule INV-18): `0` at least one candidate kept; `1` the agent ran but its output is empty, invalid, used a refused tool, or named only sources outside the repository; `2` usage error (a second directory, `--base`, an unknown flag), `[dir]` missing, not a directory, not in a git work tree or unreadable, nothing to analyse, a broken install (the prompt file is missing), or an environment error from the runner below: `CI` set, native Windows, `claude` missing or not usable, not signed in or failing, or the timeout.
+
+### How agent commands run `claude`
+
+> `analyze` (on `main`, in the next npm release) uses this runner; the planned `propose` will too.
 
 Agent commands run the `claude` CLI you installed and signed in to yourself. invariantly does not sign it in, does not choose how it authenticates and never reads its credentials. You are responsible for staying within your own agreement with the provider when your CLI runs through invariantly. invariantly passes your environment to the CLI unchanged, so if `ANTHROPIC_API_KEY` is set in your shell, your CLI may use that key and bill API usage to it.
 
@@ -164,7 +183,7 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 
 - A report of contract changes in a pull request.
 - Adapters: pytest (with Hypothesis, on your consent) and vitest (with fast-check).
-- `analyze` / `propose`: agents read the repository and propose rules for you to approve.
+- `propose`: agents read the repository and write a draft registry for you to approve (`analyze`, its read-only preview, is on `main`).
 - `generate`: graph, architecture, property and stateful tests, each with a self-test that catches a planted violation.
 - Verification: run each linked test against a planted violation, so a rule counts as verified only when its test fails, not just linked.
 - `serve`: a local panel on `127.0.0.1` to review rules, runs and pull requests.
