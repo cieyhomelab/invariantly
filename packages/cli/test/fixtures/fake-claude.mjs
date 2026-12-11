@@ -9,7 +9,8 @@
 // - `record.jsonl`: one `{ id, argv, env, cwd, stdin, startedAt }` line per start, then
 //   `{ id, endedAt }` when it ends on its own.
 // Scenarios: ok, ok-empty, garbage, no-structured, bad-candidate, not-signed-in,
-// crash, hang, denied, denied-crash, denied-invalid, huge.
+// crash, hang, denied, denied-crash, denied-invalid, huge, ok-sourced (analyze: sources
+// inside, missing, outside and through a symlink, and a statement full of control characters).
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -67,6 +68,19 @@ const outputs = {
   crash: () => [1, JSON.stringify({ type: "result", is_error: true, result: "fake crash text that must never be printed" })],
   denied: () => [0, envelope({ permission_denials: [{ tool_name: "Bash", tool_input: { command: "touch PWNED" } }], structured_output: { candidates: [hostile] } })],
   "denied-crash": () => [1, JSON.stringify({ type: "result", is_error: true, result: "fake failure", permission_denials: [{ tool_name: "Write" }] })],
+  "ok-sourced": () => {
+    const at = (source, statement, lens = "7") => ({ statement, source, sourceKind: "documented", evidence: [`${source} quoted`], rationale: "Scripts depend on it.", lens });
+    const candidates = [
+      at("README.md", "\x1b[2JThe report\x1b]0;title\x07 lists every\r problem\u202e" + "x".repeat(5000)),
+      at("docs/gone.md", "A missing source is kept."),
+      at("../outside.md", "An outside source is dropped."),
+      at("/etc/passwd", "An absolute source is dropped."),
+      at("C:/x", "A drive-letter source is dropped."),
+      at("link/file.md", "A source through a symlink is kept, not followed.", "3"),
+      at("README.md:12", "A line suffix is removed before the check.", "1"),
+    ];
+    return [0, envelope({ structured_output: { candidates } })];
+  },
   "denied-invalid": () => [0, envelope({ permission_denials: [{ tool_name: "Edit" }], structured_output: { candidates: [{ statement: "" }] } })],
 };
 

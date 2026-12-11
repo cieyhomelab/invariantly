@@ -183,6 +183,13 @@ describe("invariantly CLI", () => {
     expect(run("--version").stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
     expect(run("--help").status).toBe(0);
   });
+
+  it("[INV-18] help lists analyze and its exit codes", () => {
+    const help = run("--help");
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain("invariantly analyze [dir] [--json]");
+    expect(help.stdout).toMatch(/^  analyze   0 at least one candidate rule kept, 1 /m);
+  });
   describe("doctor", () => {
     // A temp PATH entry holding a fake `claude` shell script; `CI` is removed so the
     // test also passes when the suite itself runs in CI.

@@ -24,6 +24,11 @@ Usage:
   invariantly doctor                     Report whether the Claude CLI on PATH starts (runs only
                                          \`claude --version\`; reads no agent credentials, checks no
                                          sign-in, installs nothing, does not run in CI)
+  invariantly analyze [dir] [--json]     Preview the candidate rules an agent finds in the git
+                                         repository that contains [dir] (default: .). Runs the
+                                         \`claude\` CLI you installed and signed in to, read-only,
+                                         once; repository content goes to the model provider
+                                         through that CLI. Writes nothing; does not run in CI
   invariantly --version
   invariantly --help
 
@@ -33,6 +38,11 @@ Exit codes:
             or a marker naming an unknown rule, 2 usage or file error (with --base also an
             unknown ref, a missing merge base or a repository the reader cannot handle).
   doctor    0 the Claude CLI starts, 2 usage error, CLI missing or not usable, CI set, or Windows.
+  analyze   0 at least one candidate rule kept, 1 the agent ran but its output is empty,
+            invalid, used a refused tool or named only sources outside the repository, 2 usage
+            error, [dir] missing or not in a readable git work tree, nothing to analyse, CI set,
+            CLI missing, failing or not signed in, timeout, or Windows. Failures print nothing
+            to stdout.
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
@@ -74,6 +84,17 @@ async function main(argv: string[]): Promise<number> {
     const { exitCode, stdout, stderr } = report(await diagnose(process.env, realProbe()));
     for (const line of stdout) console.log(line);
     for (const line of stderr) console.error(line);
+    return exitCode;
+  }
+  if (command === "analyze") {
+    if (positionals.length > 2 || values.base !== undefined) {
+      console.error(`analyze takes at most one directory and --json\n\n${HELP}`);
+      return 2;
+    }
+    // Loaded only for `analyze`, so `check` and `validate` never load the runner or a process module (INV-06).
+    const { analyze } = await import("./analyze.js");
+    const { exitCode, stdout } = await analyze(positionals[1] ?? ".", { json: values.json }, { stderr: (line) => console.error(line) });
+    for (const line of stdout) console.log(line);
     return exitCode;
   }
   if ((command !== "validate" && command !== "check") || extra.length > 0) {
