@@ -224,7 +224,7 @@ rules:
     };
     const runIn = (dir: string, ...args: string[]) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", cwd: dir });
 
-    it("[INV-19] check and validate ignore invariants.proposed.yaml unless it is named", () => {
+    it("check and validate ignore invariants.proposed.yaml unless it is named", () => {
       const dir = setupDir();
       const check = runIn(dir, "check");
       expect(check.status, check.stderr).toBe(0);
@@ -241,7 +241,7 @@ rules:
       expect(named.stdout).toContain("2 rule(s)");
     });
 
-    it("[INV-19] a draft rule does not count as a registry rule: a test marked with its id is an unknown marker", () => {
+    it("a draft rule does not count as a registry rule: a test marked with its id is an unknown marker", () => {
       const dir = setupDir();
       writeFileSync(join(dir, "a.test.ts"), `it("[INV-90] from the draft", () => {});\n`);
       const check = runIn(dir, "check");
