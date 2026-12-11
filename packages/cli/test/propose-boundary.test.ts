@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { RUN_ARGS } from "../dist/runner.js";
+import { expectEnvPassedUnchanged } from "./env-unchanged.js";
 
 // Command-level tests of `invariantly propose` against the built `dist/`, with a fake `claude`
 // (fixtures/fake-claude.mjs) and a harness (fixtures/run-cli.mjs) run under the fs-trace preload.
@@ -301,7 +302,7 @@ describe("propose runs one job with the versioned prompt", () => {
     const t = setup({ default: "ok-propose" });
     const r = run(t, ["propose", t.repo], { ANTHROPIC_API_KEY: "sentinel-key" }, { cwd: t.repo });
     expect(r.status, r.stderr).toBe(0);
-    for (const s of starts(t.root)) expect(s.env).toEqual(r.env);
+    for (const s of starts(t.root)) expectEnvPassedUnchanged(s.env, r.env);
     expect(r.entries.filter((e) => inside(t.home, e.path))).toEqual([]);
     expect(r.stdout + r.stderr + readFileSync(t.draft, "utf8")).not.toContain(SENTINEL);
     expect(r.stdout + r.stderr + readFileSync(t.draft, "utf8")).not.toContain("sentinel-key");

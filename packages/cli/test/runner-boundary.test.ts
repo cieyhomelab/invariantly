@@ -6,6 +6,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { RUN_ARGS } from "../dist/runner.js";
+import { expectEnvPassedUnchanged } from "./env-unchanged.js";
 
 // Integration tests of the claude runner against the built `dist/`, with a fake
 // `claude` (fixtures/fake-claude.mjs) and a harness (fixtures/run-runner.mjs) run under
@@ -165,7 +166,7 @@ describe("runner credential boundary", () => {
     const all = starts(t.root);
     expect(all.map((s) => s.argv)).toEqual([["--version"], [...RUN_ARGS]]);
     for (const s of all) {
-      expect(s.env).toEqual(r.env);
+      expectEnvPassedUnchanged(s.env, r.env);
       expect(s.cwd).toBe(t.repo);
     }
     expect(all[1]!.stdin).toBe("analyse this repository");
@@ -180,7 +181,7 @@ describe("runner credential boundary", () => {
     expect(all).toHaveLength(2);
     for (const s of all) {
       expect(s.env.ANTHROPIC_API_KEY).toBe("sentinel-key");
-      expect(s.env).toEqual(r.env);
+      expectEnvPassedUnchanged(s.env, r.env);
     }
     expect(r.stdout + r.stderr).not.toContain("sentinel-key");
   });

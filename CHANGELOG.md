@@ -23,6 +23,7 @@ All notable changes to `@invariantly/cli` are recorded here.
 - **The runner's fail-fast test is deterministic** ([#94](https://github.com/invariantly-dev/invariantly/pull/94)). `[INV-14] fails fast …` could fail when one fake agent exited before the next had recorded its start. The fake `claude` now waits, with a 10-second bound, until its peer has started; no assertion was removed or loosened.
 - **Boundary tests that start six or more CLI processes have an explicit 30-second timeout** ([#99](https://github.com/invariantly-dev/invariantly/pull/99)), so a slow CI machine no longer fails them at vitest's default 5 seconds.
 - Test titles for the runner's outcome classification are readable ([#92](https://github.com/invariantly-dev/invariantly/pull/92)).
+- **The suite passes on macOS** ([#101](https://github.com/invariantly-dev/invariantly/pull/101)). The `[INV-11]` environment tests in the analyze, propose and runner boundary tests share one check: every variable invariantly was started with reaches the fake `claude` unchanged, and the only extra variables allowed are `SHLVL` and `__CF_USER_TEXT_ENCODING`, which macOS and its `/bin/sh` add, on macOS only. A test-only `packages/cli/test/tsconfig.json` keeps the tsconfig lookup inside the repository, so a `tsconfig.json` in a parent directory of the clone no longer stops every test file from loading.
 
 Only tests and fixtures changed in these entries; nothing in `packages/cli/src/` changed.
 
