@@ -841,6 +841,79 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
   });
 });
 
+describe("check reads JSX in .js, .mjs and .cjs test files", () => {
+  const run = async (ids: string[], files: Record<string, string>) => {
+    const warnings: string[] = [];
+    const result = await checkFile(repo(ids, files), schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings };
+  };
+  const JS = ["ui.test.js", "ui.test.mjs", "ui.test.cjs"];
+
+  // Verified in PR #82: as `.js`, the two quotes on one line were read as one string and `y` was linked to INV-01.
+  const quotes =
+    `describe("[INV-01] a", () => { render(<p>rock 'n roll</p>); it.skip("x", () => {}); }); ` +
+    `describe("b", () => { render(<p>'cause</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`;
+  const backticks = [
+    `describe("[INV-01] a", () => {`,
+    "  render(<p>press `Enter</p>);",
+    `  it.skip("x", () => {});`,
+    `});`,
+    `describe("b", () => {`,
+    "  render(<p>or `Esc</p>);",
+    `  it("y", () => {});`,
+    `});`,
+    `it("[INV-02] z", () => {});`,
+    ``,
+  ].join("\n");
+
+  it.each(JS)("[INV-07] quotes that pair up across JSX text give no false link in %s", async (name) => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: quotes });
+    expect(warnings).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.links.filter((l) => l.id === "INV-01" && l.test === "y")).toEqual([]);
+    expect(result.links.map((l) => `${l.id}:${l.test}:${l.active}`)).toEqual(["INV-01:x:false", "INV-02:[INV-02] z:true"]);
+  });
+
+  it.each(JS)("[INV-07] backticks that pair up across JSX text give no false link in %s", async (name) => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: backticks });
+    expect(warnings).toEqual([]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.links.map((l) => `${l.id}:${l.test}:${l.active}`)).toEqual(["INV-01:x:false", "INV-02:[INV-02] z:true"]);
+  });
+
+  it.each([
+    ["comparisons and shifts", `it("[INV-01] a", () => {\n  if (a < b && c > d) x = a<b ? 'l' : "g";\n  for (let i = 0; i < n; i++) y = i << 2 >> 1 >>> 0;\n  while (i-- < 0) z = f(a) < g[0];\n});\n`],
+    ["comparisons next to strings and templates", "it(\"[INV-01] a\", () => {\n  expect(a > 'b' && a < \"b\" && `x` < y).toBe(true);\n});\n"],
+    ["minified code", `it("[INV-01] a", function(){var e=1;switch(e){case"a":return'x';default:return typeof'x'}if(e<2&&e>0)void"x";return e<this.n?1:0});\n`],
+    ["Flow-style annotations outside expressions", `it("[INV-01] a", () => {\n  function id<T>(x: T): T { return x; }\n  const m: Map<string, Array<number>> = new Map();\n});\n`],
+    ["JSX elements, attributes and text", `it("[INV-01] a", () => {\n  render(<Foo bar="it's" on={() => a < b}>say "hi" :) https://x.y/z ({n})</Foo>);\n  const C = () => <><b>rock 'n' roll</b></>;\n});\n`],
+    ["a regex and a division", `it("[INV-01] a", () => {\n  expect(/<p>/.test(s)).toBe(a / b < 1);\n});\n`],
+  ])("[INV-07] keeps coverage for valid .js, .mjs and .cjs code: %s", async (_label, source) => {
+    for (const name of JS) {
+      const { result, warnings } = await run(["INV-01"], { [name]: source });
+      expect(warnings).toEqual([]);
+      expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+    }
+  });
+
+  it("[INV-07] fails closed on a Flow-style generic arrow function in a .js file", async () => {
+    const { result, warnings } = await run(["INV-01"], {
+      "ui.test.js": `it("[INV-01] a", () => {\n  const id = <T>(x: T): T => x;\n  expect(id(1)).toBe(1);\n});\n`,
+    });
+    expect(result.links).toEqual([]);
+    expect(warnings).toEqual([expect.stringMatching(/^ui\.test\.js:\d+:\d+: .+; this file supplies no coverage$/)]);
+  });
+
+  it("[INV-07] does not read JSX in .ts, .mts and .cts files, where <T>x is a type assertion", async () => {
+    for (const name of ["a.test.ts", "a.test.mts", "a.test.cts"]) {
+      const { result, warnings } = await run(["INV-01"], { [name]: `it("[INV-01] a", () => {\n  const n = <number>value;\n  expect(n).toBe(1);\n});\n` });
+      expect(warnings).toEqual([]);
+      expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+    }
+  });
+});
+
 describe("check collects structured warnings", () => {
   const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;
   const run = async (files: Record<string, string>) => {
