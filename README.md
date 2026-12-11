@@ -13,7 +13,7 @@ invariantly turns the promises an application makes ("an order is never shipped 
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, and reports whether the Claude CLI that agent commands will use starts. Repository analysis with agents, test generation, the CI checker and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands will use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet. Repository analysis with agents, test generation and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -82,7 +82,7 @@ Exit codes: `0` the Claude CLI starts, `2` usage error, `claude` missing or not 
 
 ## Run it in GitHub Actions
 
-> **Not in a release tag yet.** No `vX.Y.Z` tag of this repository contains `action.yml` yet; until the first one, reference the Action by a commit SHA on `main`. The Action runs the CLI version in its own `packages/cli/package.json` (today `@invariantly/cli@0.0.3`, which has `--base`).
+> **Not in a release tag yet.** No `vX.Y.Z` tag of this repository contains `action.yml` yet; until the first one, reference the Action by a commit SHA on `main`. The Action runs the CLI version in its own `packages/cli/package.json` (today `@invariantly/cli@0.0.4`, which has `--base`).
 
 This repository ships a composite GitHub Action at its root. One step after `actions/checkout` runs `invariantly check --base <the PR's base commit>` with a pinned `@invariantly/cli`:
 
