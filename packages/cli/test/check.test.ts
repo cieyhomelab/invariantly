@@ -1286,12 +1286,12 @@ describe("check is read-only and offline", () => {
       if (name !== "index.ts") expect(text, name).not.toMatch(/\bimport\s*\(/);
     }
     // index.ts loads its command modules lazily. Each dynamic import names one of the
-    // allowed modules, `./doctor.js` or `./analyze.js`, the only modules that start a
+    // allowed modules, `./doctor.js`, `./analyze.js` or `./propose.js`, the only modules that start a
     // process; each is loaded for its own command alone, which the runtime tests below confirm.
     const index = source("index.ts");
     const dynamic = [...index.matchAll(/\bimport\s*\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
     expect(dynamic.length).toBe([...index.matchAll(/\bimport\s*\(/g)].length);
-    for (const spec of dynamic) expect([...allowed, "./doctor.js", "./analyze.js"], `index.ts imports ${spec}`).toContain(spec);
+    for (const spec of dynamic) expect([...allowed, "./doctor.js", "./analyze.js", "./propose.js"], `index.ts imports ${spec}`).toContain(spec);
     // ./doctor.js is imported exactly once, and only inside the `doctor` branch.
     const doctorImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/doctor\.js"\s*\)/g)];
     expect(doctorImports).toHaveLength(1);
@@ -1308,6 +1308,14 @@ describe("check is read-only and offline", () => {
     const analyzeBranchEnd = index.indexOf("\n  }\n", analyzeBranch);
     expect(analyzeImports[0].index).toBeGreaterThan(analyzeBranch);
     expect(analyzeImports[0].index).toBeLessThan(analyzeBranchEnd);
+    // ./propose.js is imported exactly once, and only inside the `propose` branch.
+    const proposeImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/propose\.js"\s*\)/g)];
+    expect(proposeImports).toHaveLength(1);
+    const proposeBranch = index.indexOf(`if (command === "propose") {`);
+    expect(proposeBranch).toBeGreaterThan(-1);
+    const proposeBranchEnd = index.indexOf("\n  }\n", proposeBranch);
+    expect(proposeImports[0].index).toBeGreaterThan(proposeBranch);
+    expect(proposeImports[0].index).toBeLessThan(proposeBranchEnd);
     expect(index).not.toMatch(/\brequire\s*\(|\beval\s*\(|new Function/);
   });
 
@@ -1353,7 +1361,7 @@ describe("check is read-only and offline", () => {
     const preload = fileURLToPath(new URL("./fixtures/import-trace.mjs", import.meta.url));
     const registryFile = fileURLToPath(new URL("../../../invariants.yaml", import.meta.url));
     const forbidden = /^node:(child_process|net|http|https|http2|tls|dgram|dns|cluster|worker_threads|inspector)(\/|$)/;
-    const agentModule = (url: string) => url.endsWith("/dist/analyze.js") || url.endsWith("/dist/runner.js") || url.endsWith("/dist/doctor.js");
+    const agentModule = (url: string) => url.endsWith("/dist/analyze.js") || url.endsWith("/dist/propose.js") || url.endsWith("/dist/runner.js") || url.endsWith("/dist/doctor.js");
     const resolved = (args: string[], extraEnv: Record<string, string> = {}) => {
       const trace = join(mkdtempSync(join(tmpdir(), "invariantly-imports-")), "imports.jsonl");
       writeFileSync(trace, "");
@@ -1375,6 +1383,13 @@ describe("check is read-only and offline", () => {
     expect(control.urls).toContain("node:child_process");
     expect(control.urls.some((url) => url.endsWith("/dist/analyze.js"))).toBe(true);
     expect(control.urls.some((url) => url.endsWith("/dist/runner.js"))).toBe(true);
+    // Control: propose loads propose.js and the runner the same way, and analyze does not load propose.js.
+    expect(control.urls.some((url) => url.endsWith("/dist/propose.js"))).toBe(false);
+    const proposeControl = resolved(["propose", join(emptyPath, "missing")], { PATH: emptyPath });
+    expect(proposeControl.status).toBe(2);
+    expect(proposeControl.urls).toContain("node:child_process");
+    expect(proposeControl.urls.some((url) => url.endsWith("/dist/propose.js"))).toBe(true);
+    expect(proposeControl.urls.some((url) => url.endsWith("/dist/runner.js"))).toBe(true);
   });
 });
 
