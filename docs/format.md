@@ -32,7 +32,7 @@ Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check
 
 ### vitest
 
-Skipped and todo tests do not count as active tests.
+Skipped and todo tests do not count as active tests. A test or suite is skipped when it is `xit`, `xtest` or `xdescribe`, has a `.skip` or `.todo` modifier, has no function body, sits inside a skipped suite, or has a `.skipIf(true)` or `.runIf(false)` modifier anywhere in its chain (`it.skipIf(true).each([…])(…)`, `describe.concurrent.skipIf(true)(…)`, `it.runIf(false).concurrent(…)`). Only the bare literals `true` and `false` count; whitespace and comments around them are ignored (`skipIf( true )`, `skipIf(/* c */ true)`).
 
 **Lexical faults.** `check` reports `file:line:column` of the first lexical fault in a vitest/jest test file as a `lexical-fault` warning, and the file supplies no coverage, as for pytest below. Unknown ids in markers before the fault are still reported. A lexical fault is:
 
@@ -44,6 +44,7 @@ In `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` files the scanner reads JSX elements
 
 **Known limits.**
 
+- **Runtime conditions are not evaluated.** `.skipIf(…)` and `.runIf(…)` with any argument other than the bare literal (`skipIf(cond)`, `runIf(process.env.CI)`, `skipIf(!true)`, `skipIf(1)`, `skipIf(false)`, `runIf(true)`) count as active, as `skipif` does for pytest below, so a test that vitest skips at runtime can still count as coverage. Unlike pytest's `skipif`, vitest's runtime conditions give no warning. Runtime skips inside a test body (`ctx.skip()`) and tests that never assert are not seen either.
 - **Still read without a fault.** An element that starts right after `)`, `]`, `}` or a name, where the scanner does not expect an element (for example, a JSX expression statement right after a block), is read as code. Two quotes in its text on one line, the first after a space or punctuation (`<p>rock 'n roll</p>); … <p>'cause</p>`), or two backticks in its text on any lines, are read as one string with the code between them. When the brackets between them balance, a suite's marker can attach to a later test without a warning. An apostrophe in such text (`don't`) gives a `lexical-fault` instead. Write such an element where an expression starts (`render(<p>…</p>)`), or write its text as an expression (`<p>{"don't"}</p>`). JSX in a `.ts`, `.mts` or `.cts` file is not valid TypeScript and is read as code.
 - **Valid code that faults.** A generic function type written `<T>(x: T) => T` in a type position of a `.tsx` file (`type F = <T>(x: T) => T`) is read as a JSX element and gives a lexical fault; write `<T,>(x: T) => T`. A `}` or `>` in JSX text faults as well (TypeScript rejects both in `.tsx` too), and so does an element with type arguments (`<Foo<string> />`), which TypeScript accepts. A Flow-style generic arrow function in a `.js`, `.mjs` or `.cjs` file (`const id = <T>(x: T): T => x`) is read as a JSX element and faults; Flow function declarations and annotations (`function id<T>(x: T): T`, `const m: Map<K, V>`) do not. A string directly after a word not listed above, as in minified code (`get"x"(){}`), is a fault. A regular expression that starts a statement right after `)` or `}` (`if (ok) /'/.test(s)`, `for (…) /re/.test(x)`) is read as a division and can fault.
 

@@ -50,6 +50,21 @@ describe("findTests", () => {
     expect(markers(source)).toEqual(["INV-01:active", "INV-02:active", "INV-03:active", "INV-04:active"]);
   });
 
+  it("[INV-07] reads only literal skipIf(true) / runIf(false) as skipped, through suites and chains", () => {
+    const source = `
+      it.skipIf(true)("[INV-01] a", () => {});
+      it.runIf(false).concurrent("[INV-02] b", () => {});
+      describe.skipIf(true)("[INV-03] s", () => { it("inner", () => {}); });
+      it.skipIf(false)("[INV-04] c", () => {});
+      it.runIf(true)("[INV-05] d", () => {});
+      it.skipIf(cond)("[INV-06] e", () => {});
+      it.runIf(process.env.CI)("[INV-07] f", () => {});`;
+    expect(markers(source)).toEqual([
+      "INV-01:inactive", "INV-02:inactive", "INV-03:inactive",
+      "INV-04:active", "INV-05:active", "INV-06:active", "INV-07:active",
+    ]);
+  });
+
   it("ignores markers inside comments, plain strings, regexes and other objects' methods", () => {
     const source = `
       // it("[INV-01] commented out", () => {});
@@ -274,6 +289,80 @@ describe("check", () => {
     const result = await checkFile(file, schema);
     expect(result.ok).toBe(false);
     expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+  });
+
+  // Issue #77: vitest's .skipIf(cond) skips when cond is truthy, .runIf(cond) runs only when it is.
+  // Only the bare literals `true` / `false` are read; any other argument is not evaluated and stays active.
+  it.each([
+    ["describe.skipIf(true)", `describe.skipIf(true)("[INV-01] group", () => { it("x", () => {}); });`],
+    ["it.skipIf(true)", `it.skipIf(true)("[INV-01] x", () => {});`],
+    ["test.skipIf(true)", `test.skipIf(true)("[INV-01] x", () => {});`],
+    ["describe.runIf(false)", `describe.runIf(false)("[INV-01] group", () => { it("x", () => {}); });`],
+    ["it.runIf(false)", `it.runIf(false)("[INV-01] x", () => {});`],
+    ["test.runIf(false)", `test.runIf(false)("[INV-01] x", () => {});`],
+    ["it.skipIf(true).each", `it.skipIf(true).each([[1], [2]])("[INV-01] x %i", () => {});`],
+    ["describe.concurrent.skipIf(true)", `describe.concurrent.skipIf(true)("[INV-01] group", () => { it("x", () => {}); });`],
+    ["it.runIf(false).concurrent", `it.runIf(false).concurrent("[INV-01] x", () => {});`],
+    ["a test inside a describe.skipIf(true) suite", `describe.skipIf(true)("group", () => { it("[INV-01] x", () => {}); });`],
+    ["a test inside a describe.runIf(false) suite", `describe.runIf(false)("group", () => { it("[INV-01] x", () => {}); });`],
+    ["whitespace inside the parentheses", `it.skipIf( true )("[INV-01] x", () => {});`],
+    ["a newline inside the parentheses", `it.runIf(\n  false\n)("[INV-01] x", () => {});`],
+    ["a block comment inside the parentheses", `it.skipIf(/* c */ true)("[INV-01] x", () => {});`],
+    ["a line comment inside the parentheses", `it.runIf( // never\n  false)("[INV-01] x", () => {});`],
+  ])("[INV-07] does not count a guarding test skipped by a literal condition (issue #77): %s", async (_label, source) => {
+    const file = repo(["INV-01"], { "test/a.test.ts": source });
+    const result = await checkFile(file, schema);
+    expect(result.ok).toBe(false);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it.each([
+    ["it.skipIf(false)", `it.skipIf(false)("[INV-01] x", () => {});`],
+    ["it.runIf(true)", `it.runIf(true)("[INV-01] x", () => {});`],
+    ["describe.skipIf(false)", `describe.skipIf(false)("[INV-01] group", () => { it("x", () => {}); });`],
+    ["describe.runIf(true)", `describe.runIf(true)("group", () => { it("[INV-01] x", () => {}); });`],
+    ["skipIf(cond)", `const cond = true;\nit.skipIf(cond)("[INV-01] x", () => {});`],
+    ["runIf(process.env.CI)", `test.runIf(process.env.CI)("[INV-01] x", () => {});`],
+    ["skipIf(!true)", `it.skipIf(!true)("[INV-01] x", () => {});`],
+    ["skipIf(1)", `it.skipIf(1)("[INV-01] x", () => {});`],
+    ["runIf(!false)", `it.runIf(!false)("[INV-01] x", () => {});`],
+    ["runIf(0)", `it.runIf(0)("[INV-01] x", () => {});`],
+    ["skipIf(true && cond)", `it.skipIf(true && cond)("[INV-01] x", () => {});`],
+    ["skipIf(\"true\")", `it.skipIf("true")("[INV-01] x", () => {});`],
+    ["skipIf(true) on another object", `const x = obj.skipIf(true);\nit("[INV-01] x", () => {});`],
+    ["it.skipIf(false).each", `it.skipIf(false).each([[1]])("[INV-01] x %i", () => {});`],
+  ])("[INV-07] still counts a guarding test whose skipIf/runIf condition is not the skipping literal: %s", async (_label, source) => {
+    const file = repo(["INV-01"], { "test/a.test.ts": source });
+    const result = await checkFile(file, schema);
+    expect(result).toMatchObject({ ok: true, untested: [], unknownMarkers: [], warnings: [] });
+    expect(result.links).toEqual([expect.objectContaining({ id: "INV-01", active: true })]);
+  });
+
+  it("[INV-07] reports both rules of the issue #77 reproduction as untested", async () => {
+    const file = repo(["INV-01", "INV-02"], {
+      "test/gate.test.ts": [
+        `import { describe, it, expect } from "vitest";`,
+        ``,
+        `describe.skipIf(true)("[INV-01] suite skipped by a literal", () => {`,
+        `  it("checks the banner", () => { expect(1).toBe(1); });`,
+        `});`,
+        ``,
+        `it.runIf(false)("[INV-02] test never run by a literal", () => {`,
+        `  expect(1).toBe(1);`,
+        `});`,
+      ].join("\n"),
+    });
+    const result = await checkFile(file, schema);
+    expect(result.ok).toBe(false);
+    expect(result.untested).toEqual([
+      { id: "INV-01", path: "/rules/0", skipped: 1 },
+      { id: "INV-02", path: "/rules/1", skipped: 1 },
+    ]);
+    expect(result.links.map((l) => `${l.id}:${l.test}:${l.active}`)).toEqual([
+      "INV-01:checks the banner:false",
+      "INV-02:[INV-02] test never run by a literal:false",
+    ]);
   });
 
   it("[INV-07] reports every problem in one run, across files", async () => {

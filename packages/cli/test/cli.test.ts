@@ -72,6 +72,20 @@ describe("invariantly CLI", () => {
       expect(unknown.stderr).toContain("a.test.ts:2  marker [INV-07]");
     });
 
+    it("[INV-07] reports rules guarded only by skipIf(true) or runIf(false) as untested and exits 1 (issue #77)", () => {
+      const two = `${valid}  - id: INV-02\n    statement: A refund never exceeds the amount paid.\n    source: ADR-008\n    rationale: Money would leak.\n`;
+      const source = [
+        `describe.skipIf(true)("[INV-01] suite skipped by a literal", () => {`,
+        `  it("checks the banner", () => {});`,
+        `});`,
+        `it.runIf(false)("[INV-02] test never run by a literal", () => {});`,
+      ].join("\n");
+      const r = run("check", repo(two, source));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("INV-01  no active test (1 skipped or todo)");
+      expect(r.stderr).toContain("INV-02  no active test (1 skipped or todo)");
+    });
+
     it("[INV-08] exits 1 for an invalid registry and reports the validate problems", () => {
       const r = run("check", repo(`${valid}  - id: INV-01\n    statement: x\n    source: y\n    rationale: z\n`, ""));
       expect(r.status).toBe(1);
