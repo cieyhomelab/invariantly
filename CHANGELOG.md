@@ -4,6 +4,10 @@ All notable changes to `@invariantly/cli` are recorded here.
 
 ## Unreleased
 
+### Added
+
+- **Internal `claude` runner module** ([#69](https://github.com/invariantly-dev/invariantly/issues/69)). `packages/cli/src/runner.ts` and `candidates.ts` add the code that the planned `analyze` (#68) and `propose` (#70) commands will use to run the `claude` CLI you installed, read-only, and validate its candidate rules. It is not exported from the package and no command uses it yet: there is no new command, flag or output, and nothing changes for users in this release. README → *How the planned agent commands will run `claude`* and `SECURITY.md` describe what it will start. Rules INV-12 to INV-16 are proposed with it and wait for maintainer approval.
+
 ## 0.0.4 — 2026-12-11
 
 **Upgrade note: `check` can go from exit 0 to exit 1 after upgrading.** A rule covered only by tests in a file `check` can no longer read (a `lexical-fault`, [#80](https://github.com/invariantly-dev/invariantly/pull/80), [#82](https://github.com/invariantly-dev/invariantly/pull/82), [#84](https://github.com/invariantly-dev/invariantly/pull/84)) or only by tests skipped with a literal `skipIf(true)` / `runIf(false)` ([#88](https://github.com/invariantly-dev/invariantly/pull/88)) now counts as untested. Run `npx @invariantly/cli@0.0.4 check` and read the `lexical-fault` warnings before you bump a pinned version in CI. The entries below say what changed and how to fix each case. `validate`, the registry format (`version: 0`), the exit-code meanings and the `--json` shape (`schemaVersion: 1`) are unchanged.
