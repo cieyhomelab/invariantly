@@ -403,10 +403,11 @@ type JsxMode = "open" | "tag" | "children";
  * Stops at the first lexical fault and returns the tokens read before it with the fault:
  * - an unterminated string or template literal;
  * - a closing bracket that matches no opener, or a bracket still open at the end;
- * - a `'` or `"` directly after a letter, digit, `_` or `$` (as in JSX text `don't`), unless the
+ * - a `'` or `"` directly after a letter, digit, `_` or `$` (as in `don't` in JSX text read as code), unless the
  *   word before it is a keyword a string may follow (`return'x'`); a backtick there is a tagged template;
  * - with `jsx`, a malformed or unclosed JSX element, or `}` or `>` in JSX text.
- * With `jsx`, JSX text is read as text: quotes, brackets, backticks and `//` in it are not tokens.
+ * With `jsx`, JSX text is read as text: quotes, brackets, backticks and `//` in it are not tokens, and the
+ * quote-after-a-word fault does not apply there (it still applies in `{…}` attribute expressions and containers).
  * A scan with a fault cannot be trusted to place markers.
  */
 function tokenize(src: string, jsx = false): { tokens: Token[]; fault?: LexicalFault } {
@@ -609,18 +610,11 @@ function tokenize(src: string, jsx = false): { tokens: Token[]; fault?: LexicalF
           return fault("malformed JSX tag");
         }
       } else {
-        // JSX text up to the next `<` or `{`. A quotation opened in it ("hi", 'n') may close in it;
-        // any other quote directly after a word (don't) is a fault, as it would be in code.
-        let quote: string | undefined;
+        // JSX text up to the next `<` or `{`: quotes (don't, "hi"), backticks, brackets and `//` are plain text.
         while (i < n && src[i] !== "<" && src[i] !== "{") {
           const c = src[i]!;
           if (c === "\n") newline(i);
           else if (c === "}" || c === ">") return fault(`'${c}' in JSX text`);
-          else if ((c === "'" || c === '"') && quote === undefined) {
-            const f = quoteFault(i);
-            if (f) return f;
-            quote = c;
-          } else if (c === quote) quote = undefined;
           i++;
         }
         if (i >= n) return unclosed();
