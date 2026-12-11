@@ -396,7 +396,8 @@ describe("runner: classification", () => {
     ["exit 0 with is_error", succeed(envelope({ is_error: true, result: "rate limited" })), "agent-error", 2],
     ["killed by a signal", (child) => setImmediate(() => child.finish(null, envelope(), "SIGSEGV")), "agent-error", 2],
   ];
-  it.each(cases)("[INV-16] %s → %s, exit %d", async (_name, behaviour, kind, code) => {
+  const named = cases.map(([name, behaviour, kind, code]) => ({ name, behaviour, kind, code }));
+  it.each(named)("[INV-16] $name → $kind, exit $code", async ({ behaviour, kind, code }) => {
     const { probe } = fakeProbe();
     const s = fakeSpawner(behaviour);
     const result = await runAgents(jobs("p"), opts(), deps({ env: env(), probe, spawner: s.spawner }));

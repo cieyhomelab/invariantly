@@ -100,7 +100,7 @@ claude -p --output-format json --json-schema <candidate format> --tools Read,Gre
 - **Output is data.** The result is checked against the candidate format before use and is never executed. invariantly prints only its own messages, never the CLI's text.
 - **Never in CI.** When `CI` is set to anything but empty, `false` or `0`, agent commands stop before looking for `claude`.
 
-Exit codes for agent commands: `0` candidate rules produced; `1` the agent ran but its output is empty, invalid or used a refused tool; `2` usage or environment error: `CI` set, native Windows, `claude` missing or not usable, the CLI reports it is not signed in or fails, or the timeout. If the CLI rejects one of these flags, update it yourself; the Claude Code version they were verified with will be named here after the maintainers' manual check.
+Exit codes for agent commands: `0` candidate rules produced; `1` the agent ran but its output is empty, invalid or used a refused tool; `2` usage or environment error: `CI` set, native Windows, `claude` missing or not usable, the CLI reports it is not signed in or fails, or the timeout. If the CLI rejects one of these flags, update it yourself; they were verified with Claude Code 2.1.340 on 2026-12-11.
 
 ## Run it in GitHub Actions
 
