@@ -562,6 +562,141 @@ describe("check with pytest", () => {
   });
 });
 
+describe("check with a JS lexical fault", () => {
+  const run = async (ids: string[], files: Record<string, string>) => {
+    const warnings: string[] = [];
+    const result = await checkFile(repo(ids, files), schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings };
+  };
+
+  // The reproduction from issue #76: an apostrophe in JSX text opened a string that never closed.
+  const issue76 = [
+    `describe("[INV-01] banner", () => {`,
+    `  it.skip("shows text", () => {`,
+    `    render(<p>don't panic</p>);`,
+    `  });`,
+    `});`,
+    ``,
+    `describe("[INV-02] other", () => {`,
+    `  it.skip("y", () => {});`,
+    `});`,
+    ``,
+    `it("unrelated helper test", () => {`,
+    `  expect(1).toBe(1);`,
+    `});`,
+    ``,
+  ].join("\n");
+
+  it("[INV-07] withholds coverage from a JSX file whose text holds an apostrophe (issue #76)", async () => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": issue76 });
+    expect(result.ok).toBe(false);
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
+    expect(result.links.filter((l) => l.id === "INV-01" && (l.test === "unrelated helper test" || l.test === "y"))).toEqual([]);
+    expect(result.links).toEqual([]);
+    expect(result.warnings).toEqual([
+      {
+        code: "lexical-fault",
+        message: "ui.test.tsx:3:18: unterminated string; this file supplies no coverage",
+        path: "ui.test.tsx",
+        line: 3,
+      },
+    ]);
+    expect(warnings).toEqual([result.warnings[0]!.message]);
+  });
+
+  it("[INV-07] withholds coverage from the single-line variant of issue #76", async () => {
+    const { result } = await run(["INV-01", "INV-02"], { "ui.test.tsx": issue76.replace(/\n\s*/g, " ") });
+    expect(result.ok).toBe(false);
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
+    expect(result.links.filter((l) => l.id === "INV-01" && (l.test === "unrelated helper test" || l.test === "y"))).toEqual([]);
+    expect(result.links).toEqual([]);
+    expect(result.warnings).toEqual([
+      {
+        code: "lexical-fault",
+        message: expect.stringMatching(/^ui\.test\.tsx:1:\d+: unterminated string; this file supplies no coverage$/),
+        path: "ui.test.tsx",
+        line: 1,
+      },
+    ]);
+  });
+
+  it("[INV-07] withholds coverage from a test file it cannot tokenize, and only from that file", async () => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], {
+      "test/a_string.test.ts": `it("[INV-01] a", () => {});\nit("[INV-01] b", () => { const s = "never closed;\n});\n`,
+      "test/b_template.test.ts": "it(\"[INV-01] a\", () => {});\nit(\"[INV-01] b\", () => { const s = `never closed; });\n",
+      "test/c_brackets.test.ts": `it("[INV-01] a", () => {});\ndescribe("x", () => {\n  it("[INV-01] b", () => {});\n`,
+      "test/d_closer.test.ts": `it("[INV-01] a", () => {});\n});\nit("[INV-01] b", () => {});\n`,
+      "test/e_good.test.ts": `it("[INV-02] fine", () => {});\n`,
+    });
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 0 }]);
+    expect(result.links.map((l) => `${l.file}:${l.id}`)).toEqual(["test/e_good.test.ts:INV-02"]);
+    expect(result.testFileCount).toBe(5);
+    expect(warnings).toEqual([
+      "test/a_string.test.ts:2:36: unterminated string; this file supplies no coverage",
+      "test/b_template.test.ts:2:36: unterminated template literal; this file supplies no coverage",
+      "test/c_brackets.test.ts:2:9: '(' was never closed; this file supplies no coverage",
+      "test/d_closer.test.ts:2:1: unmatched '}'; this file supplies no coverage",
+    ]);
+    expect(result.warnings.map((w) => `${w.code}:${w.path}:${w.line}`)).toEqual([
+      "lexical-fault:test/a_string.test.ts:2",
+      "lexical-fault:test/b_template.test.ts:2",
+      "lexical-fault:test/c_brackets.test.ts:2",
+      "lexical-fault:test/d_closer.test.ts:2",
+    ]);
+  });
+
+  it("[INV-07] still reports unknown markers read before a JS lexical fault, as for pytest", async () => {
+    const { result, warnings } = await run(["INV-01"], {
+      "a.test.ts": `it("[INV-01] ok", () => {});\nit("[INV-77] stale", () => {});\nconst s = 'never closed;\nit("[INV-78] after the fault", () => {});\n`,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
+    expect(result.unknownMarkers.map((m) => `${m.file}:${m.line}:${m.id}`)).toEqual(["a.test.ts:2:INV-77"]);
+    expect(warnings).toEqual(["a.test.ts:3:11: unterminated string; this file supplies no coverage"]);
+  });
+
+  it.each([
+    ["apostrophes in comments", `// don't panic\n/* it's fine\n   isn't it */\nit("[INV-01] a", () => {});\n`],
+    ["apostrophes in double-quoted and template strings", "it(\"[INV-01] doesn't fail\", () => {\n  expect(`it's ${\"don't\"}`).toBe(\"it's don't\");\n});\n"],
+    ["apostrophes and brackets in regex literals", `it("[INV-01] a", () => {\n  expect(s).toMatch(/don't [(]/);\n  expect(s.replace(/['"]/g, "")).toBe(x);\n});\n`],
+    ["a line-continued single-quoted string with CRLF", `it("[INV-01] a", () => {\r\n  const s = 'one \\\r\n  two';\r\n});\r\n`],
+    ["divisions that are not regexes", `it("[INV-01] a", () => {\n  expect(a / b / (c / d)).toBe(x[0] / 2);\n});\n`],
+  ])("[INV-07] raises no lexical fault and keeps coverage for %s", async (_label, source) => {
+    const { result, warnings } = await run(["INV-01"], { "a.test.ts": source });
+    expect(warnings).toEqual([]);
+    expect(result).toMatchObject({ ok: true, untested: [] });
+    expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+  });
+
+  it("[INV-07] reads JSX closing tags without a lexical fault and keeps suite markers inside their suite", async () => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], {
+      "ui.test.tsx": [
+        `describe("[INV-01] banner", () => {`,
+        `  it.skip("shows text", () => {`,
+        `    render(<p>hello <b>world</b></p>);`,
+        `    render(<><Banner title="x" /><br/></>);`,
+        `  });`,
+        `});`,
+        `it("[INV-02] other", () => {`,
+        `  render(<div className={a / b}>text</div>);`,
+        `});`,
+        `it("unrelated helper test", () => {});`,
+      ].join("\n"),
+    });
+    expect(warnings).toEqual([]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.links).toEqual([
+      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "shows text", active: false },
+      { id: "INV-02", file: "ui.test.tsx", line: 7, test: "[INV-02] other", active: true },
+    ]);
+  });
+
+  it("[INV-07] raises no lexical fault on this repository's own test files", async () => {
+    const result = await checkFile(fileURLToPath(new URL("../../../invariants.yaml", import.meta.url)), schema);
+    expect(result.warnings).toEqual([]);
+  });
+});
+
 describe("check collects structured warnings", () => {
   const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;
   const run = async (files: Record<string, string>) => {

@@ -221,6 +221,12 @@ describe("check --base: contract-change reasons", () => {
     expect(r).toEqual([]);
   });
 
+  it("[INV-09] invents no marker reason from a JS lexical fault at HEAD", async () => {
+    // The unterminated template swallows the INV-02 test; without failing closed that read as marker-removed.
+    const r = await reasons({ "test/a.test.ts": "it(\"[INV-01] a\", () => {});\nconst t = `never closed;\nit(\"[INV-02] b\", () => {});\n" });
+    expect(r).toEqual([]);
+  });
+
   it("[INV-09] reports a guarding test that is moved and skipped in one change", async () => {
     const base: Files = { ...baseFiles, "test/other.test.ts": `it("[INV-01] elsewhere", () => {});\n` };
     const r = await reasons({ "test/a.test.ts": `it("[INV-02] b", () => {});\n`, "test/b.test.ts": `it.skip("[INV-01] a", () => {});\n` }, base);
