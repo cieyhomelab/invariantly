@@ -2,6 +2,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import {
   isJsTestPath,
+  isJsxPath,
   isPythonTestCandidate,
   isTestDiscoveryDirectory,
   readRootPytestConfig,
@@ -220,7 +221,7 @@ async function markerReasons(
         counts.set(id, c);
       };
       if (js.some((c) => c.path === path)) {
-        const scan = scanTests(text);
+        const scan = scanTests(text, { jsx: isJsxPath(path) });
         if (scan.fault) {
           faulted.add(path);
           continue;
