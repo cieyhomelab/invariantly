@@ -1286,12 +1286,12 @@ describe("check is read-only and offline", () => {
       if (name !== "index.ts") expect(text, name).not.toMatch(/\bimport\s*\(/);
     }
     // index.ts loads its command modules lazily. Each dynamic import names one of the
-    // allowed modules, or `./doctor.js`, the only module that starts a process; it is
-    // loaded for `doctor` alone, which the runtime test below confirms.
+    // allowed modules, `./doctor.js` or `./analyze.js`, the only modules that start a
+    // process; each is loaded for its own command alone, which the runtime tests below confirm.
     const index = source("index.ts");
     const dynamic = [...index.matchAll(/\bimport\s*\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
     expect(dynamic.length).toBe([...index.matchAll(/\bimport\s*\(/g)].length);
-    for (const spec of dynamic) expect([...allowed, "./doctor.js"], `index.ts imports ${spec}`).toContain(spec);
+    for (const spec of dynamic) expect([...allowed, "./doctor.js", "./analyze.js"], `index.ts imports ${spec}`).toContain(spec);
     // ./doctor.js is imported exactly once, and only inside the `doctor` branch.
     const doctorImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/doctor\.js"\s*\)/g)];
     expect(doctorImports).toHaveLength(1);
@@ -1300,6 +1300,14 @@ describe("check is read-only and offline", () => {
     const branchEnd = index.indexOf("\n  }\n", branch);
     expect(doctorImports[0].index).toBeGreaterThan(branch);
     expect(doctorImports[0].index).toBeLessThan(branchEnd);
+    // ./analyze.js is imported exactly once, and only inside the `analyze` branch.
+    const analyzeImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/analyze\.js"\s*\)/g)];
+    expect(analyzeImports).toHaveLength(1);
+    const analyzeBranch = index.indexOf(`if (command === "analyze") {`);
+    expect(analyzeBranch).toBeGreaterThan(-1);
+    const analyzeBranchEnd = index.indexOf("\n  }\n", analyzeBranch);
+    expect(analyzeImports[0].index).toBeGreaterThan(analyzeBranch);
+    expect(analyzeImports[0].index).toBeLessThan(analyzeBranchEnd);
     expect(index).not.toMatch(/\brequire\s*\(|\beval\s*\(|new Function/);
   });
 
@@ -1338,6 +1346,35 @@ describe("check is read-only and offline", () => {
     // empty directory, so no real `claude` on this machine is started.
     const emptyPath = mkdtempSync(join(tmpdir(), "invariantly-empty-path-"));
     expect(resolved(["doctor"], { PATH: emptyPath }).urls).toContain("node:child_process");
+  });
+
+  it("[INV-06] running check or validate never resolves analyze.js or runner.js; analyze does", () => {
+    const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+    const preload = fileURLToPath(new URL("./fixtures/import-trace.mjs", import.meta.url));
+    const registryFile = fileURLToPath(new URL("../../../invariants.yaml", import.meta.url));
+    const forbidden = /^node:(child_process|net|http|https|http2|tls|dgram|dns|cluster|worker_threads|inspector)(\/|$)/;
+    const agentModule = (url: string) => url.endsWith("/dist/analyze.js") || url.endsWith("/dist/runner.js") || url.endsWith("/dist/doctor.js");
+    const resolved = (args: string[], extraEnv: Record<string, string> = {}) => {
+      const trace = join(mkdtempSync(join(tmpdir(), "invariantly-imports-")), "imports.jsonl");
+      writeFileSync(trace, "");
+      const { CI: _ci, ...env } = process.env;
+      const r = spawnSync(process.execPath, ["--import", preload, bin, ...args], { encoding: "utf8", env: { ...env, ...extraEnv, INVARIANTLY_IMPORT_TRACE: trace } });
+      const urls = readFileSync(trace, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { url: string }).url);
+      return { status: r.status, urls };
+    };
+    for (const args of [["check", registryFile], ["check", registryFile, "--json", "--base", "HEAD"], ["validate", registryFile], ["validate", "/nonexistent/invariants.yaml"]]) {
+      const { urls } = resolved(args);
+      expect(urls.length, args.join(" ")).toBeGreaterThan(0);
+      expect(urls.filter((url) => forbidden.test(url) || agentModule(url)), args.join(" ")).toEqual([]);
+    }
+    // Control: analyze loads the runner and a process module. PATH is an empty directory and
+    // the directory does not exist, so it exits 2 before any agent could be looked up.
+    const emptyPath = mkdtempSync(join(tmpdir(), "invariantly-empty-path-"));
+    const control = resolved(["analyze", join(emptyPath, "missing")], { PATH: emptyPath });
+    expect(control.status).toBe(2);
+    expect(control.urls).toContain("node:child_process");
+    expect(control.urls.some((url) => url.endsWith("/dist/analyze.js"))).toBe(true);
+    expect(control.urls.some((url) => url.endsWith("/dist/runner.js"))).toBe(true);
   });
 });
 

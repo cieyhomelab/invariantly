@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { MESSAGES } from "../src/analyze.js";
 import { report, type DoctorResult } from "../src/doctor.js";
 import { describeFailure, FAILURE_KINDS, type RunnerFailure } from "../src/runner.js";
 
@@ -61,6 +62,30 @@ describe("no subscription advertising", () => {
     expect(texts.length).toBeGreaterThan(100);
     const hits = texts.filter(({ line }) => DENY.test(line)).map(({ origin, line }) => `${origin}: ${line}`);
     expect(hits).toEqual([]);
+  });
+
+  it("[INV-15] the analyze notice and every analyze message match no deny-list pattern", () => {
+    const root = "/home/user/repo";
+    const texts = [
+      ...MESSAGES.notice(root),
+      ...MESSAGES.notFound(root),
+      ...MESSAGES.notDirectory(root),
+      ...MESSAGES.unreadable(root, "EACCES"),
+      ...MESSAGES.gitError(`no git repository found at or above ${root}`),
+      ...MESSAGES.nothingToAnalyse(root),
+      ...MESSAGES.brokenInstall("/usr/lib/node_modules/@invariantly/cli/dist/prompts/candidates-v3.md"),
+      ...MESSAGES.noneUsed(),
+      ...MESSAGES.header(root),
+      ...MESSAGES.summary(3, "candidates-v3+529e7e6776cd"),
+      MESSAGES.sourceOutside(1, "../x.md"),
+      MESSAGES.sourceMissing(2, "docs/gone.md"),
+      MESSAGES.sourceSymlink(3, "link/file.md"),
+      MESSAGES.sourceUnchecked(4, "locked/y", "EACCES"),
+    ];
+    expect(Object.keys(MESSAGES)).toHaveLength(14);
+    expect(texts.length).toBeGreaterThan(14);
+    expect(texts.filter((line) => DENY.test(line))).toEqual([]);
+    expect(MESSAGES.notice(root).join(" ")).toMatch(/you are responsible for staying within your own agreement with the provider/i);
   });
 
   it("[INV-15] the deny-list catches the wording it exists for", () => {
