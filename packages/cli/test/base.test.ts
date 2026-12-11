@@ -233,6 +233,13 @@ describe("check --base: contract-change reasons", () => {
     expect(await reasons({ "test/b.test.ts": `it("c without marker", () => {});\n` }, base)).toEqual([]);
   });
 
+  it.each([
+    ["it.skipIf(true)", `it.skipIf(true)("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n`],
+    ["it.runIf(false)", `it.runIf(false)("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n`],
+  ])("[INV-09] reports a guarding test newly skipped by %s like it.skip (issue #77)", async (_label, source) => {
+    expect(await reasons({ "test/a.test.ts": source })).toEqual([{ kind: "skip-added", path: "test/a.test.ts", ruleId: "INV-01" }]);
+  });
+
   it("[INV-09] reports a guarding test that is moved and skipped in one change", async () => {
     const base: Files = { ...baseFiles, "test/other.test.ts": `it("[INV-01] elsewhere", () => {});\n` };
     const r = await reasons({ "test/a.test.ts": `it("[INV-02] b", () => {});\n`, "test/b.test.ts": `it.skip("[INV-01] a", () => {});\n` }, base);

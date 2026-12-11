@@ -343,6 +343,7 @@ function testsIn(tokens: Token[]): FoundTest[] {
 
     // Follow the call chain: it.skip(…), test.each([…])(…), describe.skipIf(x)(…).
     const modifiers: string[] = [];
+    let conditionSkips = false;
     let j = k + 1;
     let call = -1;
     while (j < tokens.length) {
@@ -355,7 +356,9 @@ function testsIn(tokens: Token[]): FoundTest[] {
         const end = matchingParen(tokens, j);
         const after = tokens[end + 1];
         if (end > 0 && after?.type === "punct" && (after.value === "(" || after.value === ".")) {
-          j = end + 1; // arguments of a modifier such as .each([...]) — the test call follows
+          // Arguments of a modifier such as .each([...]) — the test call follows.
+          if (end === j + 2 && literalSkips(tokens[j - 1], tokens[j + 1])) conditionSkips = true;
+          j = end + 1;
           continue;
         }
         call = j;
@@ -374,12 +377,23 @@ function testsIn(tokens: Token[]): FoundTest[] {
     // A test given only its name (no function) is a todo.
     const noBody = !isSuite && nameTok?.type === "str" && tokens[call + 2]?.value === ")";
     const active =
-      top.active && !ALWAYS_SKIPPED.has(base) && !modifiers.some((m) => INACTIVE_MODIFIERS.has(m)) && !noBody;
+      top.active && !ALWAYS_SKIPPED.has(base) && !modifiers.some((m) => INACTIVE_MODIFIERS.has(m)) && !noBody &&
+      !conditionSkips;
 
     found.push({ kind: isSuite ? "suite" : "test", name, line: tok.line, active, ownMarkers, markers });
     pending.set(call, { active, markers });
   }
   return found;
+}
+
+/**
+ * True for `.skipIf(true)` and `.runIf(false)`: the modifier `name` called with the single bare literal `arg`.
+ * Comments and whitespace are already gone from the tokens. Any other argument (an identifier, `!true`, `1`,
+ * `process.env.CI`) is a runtime condition the scanner does not evaluate, so the test stays active.
+ */
+function literalSkips(name: Token | undefined, arg: Token | undefined): boolean {
+  if (name?.type !== "id" || arg?.type !== "id") return false;
+  return (name.value === "skipIf" && arg.value === "true") || (name.value === "runIf" && arg.value === "false");
 }
 
 function matchingParen(tokens: Token[], open: number): number {
