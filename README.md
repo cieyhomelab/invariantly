@@ -13,7 +13,7 @@ invariantly turns the promises an application makes ("an order is never shipped 
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet, and so is `analyze`, a read-only preview of the candidate rules an agent finds in a repository; it reaches npm with the next release. Proposing a registry, test generation and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet, and so are `analyze`, a read-only preview of the candidate rules an agent finds in a repository, and `propose`, which writes those rules to a draft registry, `invariants.proposed.yaml`, for you to complete and approve; both reach npm with the next release. Test generation and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -69,7 +69,7 @@ The result is advisory: it never changes the exit code. This is an interim setti
 npx @invariantly/cli doctor
 ```
 
-The agent commands (`analyze`, and the planned `propose`) run the `claude` CLI you installed and signed in to yourself. `doctor` tells you up front whether that CLI is there and starts: it looks for an executable `claude` in the absolute entries of your `PATH` (relative entries such as `.` are skipped), runs it once as `claude --version` with no input and a 10-second timeout, and prints the version line and the path it ran:
+The agent commands (`analyze` and `propose`) run the `claude` CLI you installed and signed in to yourself. `doctor` tells you up front whether that CLI is there and starts: it looks for an executable `claude` in the absolute entries of your `PATH` (relative entries such as `.` are skipped), runs it once as `claude --version` with no input and a 10-second timeout, and prints the version line and the path it ran:
 
 ```text
 ✔ Claude CLI starts — 2.1.211 (Claude Code) at /usr/local/bin/claude
@@ -99,9 +99,37 @@ invariantly analyze [dir] [--json]
 
 Exit codes (rule INV-18): `0` at least one candidate kept; `1` the agent ran but its output is empty, invalid, used a refused tool, or named only sources outside the repository; `2` usage error (a second directory, `--base`, an unknown flag), `[dir]` missing, not a directory, not in a git work tree or unreadable, nothing to analyse, a broken install (the prompt file is missing), or an environment error from the runner below: `CI` set, native Windows, `claude` missing or not usable, not signed in or failing, or the timeout.
 
+### Write a draft registry: `propose`
+
+> **On `main`, not in an npm release yet.** `propose` is in the code on `main` and will reach users with the next npm release; `@invariantly/cli@0.0.4` does not have it. To try it before then, build the CLI from a clone (`pnpm install && pnpm --filter @invariantly/cli run build`) and run `node packages/cli/dist/index.js propose`.
+
+```bash
+invariantly propose [dir] [--json]
+```
+
+`propose` runs the same one-agent, read-only analysis as `analyze` and writes the candidate rules to a draft registry, `invariants.proposed.yaml`, at the root of the git work tree that contains `[dir]` (default: the current directory). That file is the only one it ever creates; it never changes `invariants.yaml` or any other file (rule INV-19). The draft is a starting point to complete, not a finished registry: the agent misses rules, every rule needs your approval, and `invariantly check` fails until each rule has a test marked with its id.
+
+The workflow:
+
+1. Run `invariantly propose` in your repository.
+2. Open `invariants.proposed.yaml`. Add the promises the agent missed, edit or delete the rules you disagree with, and set `status: approved` only for the rules you accept.
+3. With no `invariants.yaml` yet, rename the draft to `invariants.yaml`. With an existing registry, move the approved rules into `invariants.yaml` yourself and delete the draft.
+4. Run `invariantly validate`, then add a test marked `[INV-NN]` for each rule until `invariantly check` passes.
+
+- **Checks before the agent starts.** In this order: `CI` set (exit `2`, nothing is read); the directory and repository, as for `analyze`; nothing at all may exist at `<root>/invariants.proposed.yaml` (a file, an empty file, a directory or a symbolic link, which is never opened or followed: review it, then move or delete it); the root must be writable; and an existing `invariants.yaml` must be readable and valid (otherwise run `invariantly validate`). Each failure exits `2` before any agent runs.
+- **What is sent where.** Before the agent starts, `propose` prints the same notice as `analyze` to stderr: the agent reads files in the repository and sends their content to the model provider through your own `claude` CLI; you are responsible for staying within your own agreement with the provider. One agent job, never retried, stopped after 15 minutes. It does not run in CI.
+- **Which prompt.** Without an `invariants.yaml`, `propose` sends exactly `analyze`'s prompt (`dist/prompts/candidates-v3.md`) and reports the same `promptVersion`. **With an existing `invariants.yaml`, the `analyze` preview and the `propose` draft use different prompts:** `propose` adds one fixed paragraph, `dist/prompts/skip-registry-v1.md`, that tells the agent to read `invariants.yaml` and not to propose promises it already states; `analyze` never sends it and never reads the registry. `propose`'s `promptVersion` is then `candidates-v3+<12 hex digits>+skip-registry-v1+<12 hex digits>`. Nobody has measured yet how that paragraph changes what the agent finds; it may also make the agent skip a promise that an existing rule only touches.
+- **What is removed before writing.** A source outside the repository, as in `analyze` (`source-outside`); a candidate whose `statement`, `source` or `rationale` is empty once control characters are removed (`value-empty`); and a candidate whose statement is the same as the statement of a rule in `invariants.yaml`, in any status (`statement-covered`), or of an earlier candidate (`statement-repeated`). "The same" ignores case, runs of spaces, control characters and one trailing period, nothing more: reworded copies of existing rules are not removed, so look for them.
+- **The draft.** `version: 0` and the new rules only, each with `id`, `statement`, `source`, `rationale` and `status`: `proposed` for a promise the docs state, `to-confirm` for one inferred from code, which may describe a bug. Documented rules come first, then rules inferred from code, each grouped by lens under a comment line. The agent's lens and evidence are kept as YAML comments above each rule. Agent text becomes YAML values through the YAML library, with control characters removed and each value cut to 2 000 characters, so it cannot add keys or rules. The draft is validated in memory before it is written and passes `invariantly validate invariants.proposed.yaml`. It holds no timestamp and no absolute path.
+- **The ids are provisional.** They start one above the highest id in `invariants.yaml` (any status), zero-padded to its widest number (`INV-018` gives `INV-019`), or at `INV-01` without a registry. `propose` reads only the current `invariants.yaml`, not its git history, so if the rule with the highest id was deleted, its id can be handed out again ([#61](https://github.com/invariantly-dev/invariantly/issues/61)). Never give a rule an id that a deleted rule had.
+- **How the file is written.** Only after the draft passed validation, with one exclusive create (`O_CREAT | O_EXCL | O_NOFOLLOW`): if something appeared at that path while the agent ran, `propose` exits `2` and leaves it alone. If writing fails after the file was created, `propose` deletes the file it created, after checking it is still that file, and exits `2`. A crash or power loss between creating and writing can leave a short file; the next run then refuses with exit `2`, so you see it.
+- **Output.** Human output on stdout gives the file path, the id range, the counts per status and lens, what was removed, and the steps above; the rules themselves are in the file (use `analyze` for an on-screen list). Warnings go to stderr as `⚠ <warning>`. With `--json` the file is still written; stdout is one document with the same keys as `analyze --json` (`schemaVersion`, `promptVersion`, `candidates[]`, `warnings[]`), with `candidates[]` in draft order, so candidate *i* is rule *i* in the file, and the agent's strings unchanged; stderr gets the notice and `✔ propose: draft written to <path>`. On any failure stdout is empty and no file is created.
+
+Exit codes (rule INV-20): `0` a draft with at least one rule was written; `1` the agent ran but its output is empty, invalid or used a refused tool, no candidate was left after removing the ones above, or the draft failed validation; `2` usage error (a second directory, `--base`, an unknown flag), `[dir]` missing, not a directory, not in a git work tree or unreadable, nothing to analyse, anything at `invariants.proposed.yaml` before or during the run, the root not writable, `invariants.yaml` unreadable or invalid, a broken install (a prompt file is missing), writing failed, or an environment error from the runner below: `CI` set, native Windows, `claude` missing or not usable, not signed in or failing, or the timeout.
+
 ### How agent commands run `claude`
 
-> `analyze` (on `main`, in the next npm release) uses this runner; the planned `propose` will too.
+> `analyze` and `propose` (on `main`, in the next npm release) use this runner.
 
 Agent commands run the `claude` CLI you installed and signed in to yourself. invariantly does not sign it in, does not choose how it authenticates and never reads its credentials. You are responsible for staying within your own agreement with the provider when your CLI runs through invariantly. invariantly passes your environment to the CLI unchanged, so if `ANTHROPIC_API_KEY` is set in your shell, your CLI may use that key and bill API usage to it.
 
@@ -113,7 +141,7 @@ claude -p --output-format json --json-schema <candidate format> --tools Read,Gre
        --setting-sources user --no-session-persistence
 ```
 
-- **Read-only.** The agent gets only the `Read`, `Grep` and `Glob` tools: no shell, no file edits, no web access and no MCP servers. Anything that would need a permission prompt is refused, and a run that reports a refused tool is rejected. invariantly itself writes no file.
+- **Read-only.** The agent gets only the `Read`, `Grep` and `Glob` tools: no shell, no file edits, no web access and no MCP servers. Anything that would need a permission prompt is refused, and a run that reports a refused tool is rejected. The runner itself writes no file; the only file an agent command creates is `propose`'s draft, written by `propose` after the agent has finished.
 - **The repository cannot configure your CLI.** `--setting-sources user` and `--strict-mcp-config` load your own user settings but not the analysed repository's `.claude/settings.json`, `.claude/settings.local.json` or `.mcp.json`, so hooks, `env` values or an `apiKeyHelper` set there are not used. Sign-in configured only in a repository's project settings is not used either.
 - **Bounded.** One agent at a time by default, never more than two at once, each started once and never retried. Each agent is stopped after 15 minutes, and its output is limited to 4 MiB.
 - **Output is data.** The result is checked against the candidate format before use and is never executed. invariantly prints only its own messages, never the CLI's text.
@@ -183,7 +211,6 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 
 - A report of contract changes in a pull request.
 - Adapters: pytest (with Hypothesis, on your consent) and vitest (with fast-check).
-- `propose`: agents read the repository and write a draft registry for you to approve (`analyze`, its read-only preview, is on `main`).
 - `generate`: graph, architecture, property and stateful tests, each with a self-test that catches a planted violation.
 - Verification: run each linked test against a planted violation, so a rule counts as verified only when its test fails, not just linked.
 - `serve`: a local panel on `127.0.0.1` to review rules, runs and pull requests.
