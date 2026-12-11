@@ -699,6 +699,148 @@ describe("check with a JS lexical fault", () => {
   });
 });
 
+describe("check with quotes that pair up in JSX text (issue #81)", () => {
+  const run = async (ids: string[], files: Record<string, string>) => {
+    const warnings: string[] = [];
+    const result = await checkFile(repo(ids, files), schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings };
+  };
+
+  // INV-01 is guarded only by the skipped test "x"; "y" sits in an unrelated suite.
+  const notLinkedToY = (result: Awaited<ReturnType<typeof checkFile>>) => {
+    expect(result.ok).toBe(false);
+    expect(result.untested.map((r) => r.id)).toContain("INV-01");
+    expect(result.links.filter((l) => l.id === "INV-01" && l.test === "y")).toEqual([]);
+  };
+
+  const singleLine =
+    `describe("[INV-01] a", () => { render(<p>don't</p>); it.skip("x", () => {}); }); ` +
+    `describe("b", () => { render(<p>won't</p>); it("y", () => {}); }); it("[INV-02] z", () => {});\n`;
+
+  it.each(["ui.test.tsx", "ui.test.jsx", "ui.test.js"])(
+    "[INV-07] the single-line reproduction of issue #81 gives no false link (%s)",
+    async (name) => {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: singleLine });
+      notLinkedToY(result);
+      expect(result.links).toEqual([]);
+      expect(warnings).toEqual([`${name}:1:47: quote directly after "don"; this file supplies no coverage`]);
+    },
+  );
+
+  it("[INV-07] the multi-line variant of issue #81 gives no false link", async () => {
+    const source = [
+      `describe("[INV-01] a", () => {`,
+      `  render(<p>don't</p>); it.skip("x", () => {}); }); describe("b", () => { render(<p>won't</p>);`,
+      `  it("y", () => {});`,
+      `});`,
+      `it("[INV-02] z", () => {});`,
+      ``,
+    ].join("\n");
+    const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": source });
+    notLinkedToY(result);
+    expect(result.links).toEqual([]);
+    expect(warnings).toEqual([`ui.test.tsx:2:15: quote directly after "don"; this file supplies no coverage`]);
+  });
+
+  it("[INV-07] the <Text value=x>don't</Text> … t('won't') variant of issue #81 gives no false link", async () => {
+    const source = [
+      `describe("[INV-01] a", () => {`,
+      `  render(<Text value=x>don't</Text>); it.skip("x", () => {}); }); describe("b", () => { t('won't');`,
+      `  it("y", () => {});`,
+      `});`,
+      `it("[INV-02] z", () => {});`,
+      ``,
+    ].join("\n");
+    for (const name of ["ui.test.tsx", "ui.test.js"]) {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: source });
+      notLinkedToY(result);
+      expect(result.links).toEqual([]);
+      expect(warnings).toEqual([expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")}:2:\\d+: .+; this file supplies no coverage$`))]);
+    }
+  });
+
+  // The variant the PR #80 reviewer described: one backtick in JSX text in one suite, another in a later suite.
+  const backticks = [
+    `describe("[INV-01] a", () => {`,
+    "  render(<p>press `Enter</p>);",
+    `  it.skip("x", () => {});`,
+    `});`,
+    `describe("b", () => {`,
+    "  render(<p>or `Esc</p>);",
+    `  it("y", () => {});`,
+    `});`,
+    `it("[INV-02] z", () => {});`,
+    ``,
+  ].join("\n");
+
+  it("[INV-07] backticks that pair up across JSX text in two suites are read as text in .tsx", async () => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], { "ui.test.tsx": backticks });
+    expect(warnings).toEqual([]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+    expect(result.links).toEqual([
+      { id: "INV-01", file: "ui.test.tsx", line: 3, test: "x", active: false },
+      { id: "INV-02", file: "ui.test.tsx", line: 9, test: "[INV-02] z", active: true },
+    ]);
+  });
+
+  it("[INV-07] reads quotes, brackets and // in .tsx JSX text as text and keeps links correct", async () => {
+    const source = [
+      `describe("[INV-01] a", () => {`,
+      `  render(<p>say "hi" :) see https://example.com {"don't"} ('x' [</p>);`,
+      `  render(<Foo bar="it's" baz='say "hi"' qux={1} {...rest} />);`,
+      `  it.skip("x", () => {});`,
+      `});`,
+      `describe("b", () => {`,
+      `  render(<p>rock 'n roll {/* note */} "</p>);`,
+      `  it("y", () => {});`,
+      `});`,
+      `it("[INV-02] z", () => {});`,
+      ``,
+    ].join("\n");
+    for (const name of ["ui.test.tsx", "ui.test.jsx"]) {
+      const { result, warnings } = await run(["INV-01", "INV-02"], { [name]: source });
+      expect(warnings).toEqual([]);
+      expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
+      expect(result.links.map((l) => `${l.id}:${l.test}:${l.active}`)).toEqual(["INV-01:x:false", "INV-02:[INV-02] z:true"]);
+    }
+  });
+
+  it.each([
+    ["an element that is never closed", `it("[INV-01] a", () => { render(<p>hello); });\n`],
+    ["a closing tag that does not match", `it("[INV-01] a", () => { render(<p>hello</b>); });\n`],
+    ["a '}' in JSX text", `it("[INV-01] a", () => { render(<p>a } b</p>); });\n`],
+    ["an attribute value that is neither a string nor an expression", `it("[INV-01] a", () => { render(<p a=b>x</p>); });\n`],
+  ])("[INV-07] fails closed on malformed JSX in .tsx: %s", async (_label, source) => {
+    const { result, warnings } = await run(["INV-01"], { "ui.test.tsx": source });
+    expect(result.links).toEqual([]);
+    expect(warnings).toEqual([expect.stringMatching(/^ui\.test\.tsx:1:\d+: .+; this file supplies no coverage$/)]);
+  });
+
+  it.each([
+    ["minified string after keywords", `it("[INV-01] a", () => {\n  function f(x){switch(x){case"a":return'x';default:return typeof'x'}}\n  if('a'in{a:1})void"x";\n});\n`],
+    ["more keywords before a string", `import'./setup';\nimport x from"./x";\nexport*from'./y';\nit("[INV-01] a", async function*(){ for(const c of"ab")yield"c"; await'x'; throw"e"; });\n`],
+    ["tagged templates", "it(\"[INV-01] a\", () => {\n  const q = sql`select 'x'`;\n  expect(String.raw`a\\b`).toBe(html`<p>don't</p>`);\n});\n"],
+    ["TS generics", `it("[INV-01] a", () => {\n  const m: Map<string, Array<number>> = new Map<string, Array<number>>();\n  const s = useState<string>("");\n});\n`],
+    ["comparisons next to strings", `it("[INV-01] a", () => {\n  expect(a > 'b' && a < "b").toBe(c<d && e>f);\n  for (let i = 0; i++ < n;) x!<y;\n});\n`],
+  ])("[INV-07] raises no lexical fault on valid code: %s", async (_label, source) => {
+    for (const name of ["a.test.ts", "a.test.tsx"]) {
+      const { result, warnings } = await run(["INV-01"], { [name]: source });
+      expect(warnings).toEqual([]);
+      expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+    }
+  });
+
+  it.each([
+    ["arrow functions with type parameters", `it("[INV-01] a", () => {\n  const id = <T,>(x: T) => x;\n  const f = <T extends object>(x: T): T => x;\n  const g = <const T,>(x: T) => x;\n  expect(id('x')).toBe(f("y"));\n});\n`],
+    ["JSX attribute strings and expressions", `it("[INV-01] a", () => {\n  render(<Foo bar="it's" baz='a "b"' on={() => { if (a < b) return 'x'; }} />);\n  render(cond ? <a href="x">{list.map((i) => <li key={i}>{i}</li>)}</a> : <></>);\n});\n`],
+    ["JSX after return and in arrays", `it("[INV-01] a", () => {\n  const C = () => { return <div>it is (fine)</div>; };\n  const items = [<A />, <B.C x="1" />, <svg:rect />];\n});\n`],
+  ])("[INV-07] raises no lexical fault on valid .tsx code: %s", async (_label, source) => {
+    const { result, warnings } = await run(["INV-01"], { "a.test.tsx": source });
+    expect(warnings).toEqual([]);
+    expect(result.links.map((l) => `${l.id}:${l.active}`)).toEqual(["INV-01:true"]);
+  });
+});
+
 describe("check collects structured warnings", () => {
   const marked = `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`;
   const run = async (files: Record<string, string>) => {
