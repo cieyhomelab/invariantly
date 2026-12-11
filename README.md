@@ -13,7 +13,7 @@ invariantly turns the promises an application makes ("an order is never shipped 
 
 It is built for code written with AI coding agents: the agents may change *how* the app keeps its promises, but not *which* promises it makes without someone noticing.
 
-> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands use starts. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet, and so are `analyze`, a read-only preview of the candidate rules an agent finds in a repository, and `propose`, which writes those rules to a draft registry, `invariants.proposed.yaml`, for you to complete and approve; both reach npm with the next release. Test generation and the local panel are being built; see [Roadmap](#roadmap).
+> **Status: early (0.0.x).** Today invariantly validates the registry format, checks that every rule has a vitest or pytest test, reports (advisory) whether a branch changes a promise (`check --base`), and reports whether the Claude CLI that agent commands use starts. It also has `analyze`, a read-only preview of the candidate rules an agent finds in a repository, and `propose`, which writes those rules to a draft registry, `invariants.proposed.yaml`, for you to complete and approve; both run the `claude` CLI you installed and signed in to, never in CI. A GitHub Action that runs `check` on pull requests is on `main` but not in a release tag yet. Test generation and the local panel are being built; see [Roadmap](#roadmap).
 
 The idea comes from contracts in [Truss](https://github.com/finiteloop/truss): people read short, precise promises and machines check that the code keeps them. invariantly brings that way of working to existing Python and TypeScript projects, using ordinary tests.
 
@@ -82,7 +82,7 @@ Exit codes: `0` the Claude CLI starts, `2` usage error, `claude` missing or not 
 
 ### Preview the candidate rules an agent finds: `analyze`
 
-> **On `main`, not in an npm release yet.** `analyze` is in the code on `main` and will reach users with the next npm release; `@invariantly/cli@0.0.4` does not have it. To try it before then, build the CLI from a clone (`pnpm install && pnpm --filter @invariantly/cli run build`) and run `node packages/cli/dist/index.js analyze`.
+> **Since `@invariantly/cli@0.0.5`.** Earlier versions do not have `analyze`.
 
 ```bash
 invariantly analyze [dir] [--json]
@@ -101,7 +101,7 @@ Exit codes (rule INV-18): `0` at least one candidate kept; `1` the agent ran but
 
 ### Write a draft registry: `propose`
 
-> **On `main`, not in an npm release yet.** `propose` is in the code on `main` and will reach users with the next npm release; `@invariantly/cli@0.0.4` does not have it. To try it before then, build the CLI from a clone (`pnpm install && pnpm --filter @invariantly/cli run build`) and run `node packages/cli/dist/index.js propose`.
+> **Since `@invariantly/cli@0.0.5`.** Earlier versions do not have `propose`.
 
 ```bash
 invariantly propose [dir] [--json]
@@ -129,7 +129,7 @@ Exit codes (rule INV-20): `0` a draft with at least one rule was written; `1` th
 
 ### How agent commands run `claude`
 
-> `analyze` and `propose` (on `main`, in the next npm release) use this runner.
+> `analyze` and `propose` (since 0.0.5) use this runner.
 
 Agent commands run the `claude` CLI you installed and signed in to yourself. invariantly does not sign it in, does not choose how it authenticates and never reads its credentials. You are responsible for staying within your own agreement with the provider when your CLI runs through invariantly. invariantly passes your environment to the CLI unchanged, so if `ANTHROPIC_API_KEY` is set in your shell, your CLI may use that key and bill API usage to it.
 
@@ -151,7 +151,7 @@ Exit codes for agent commands: `0` candidate rules produced; `1` the agent ran b
 
 ## Run it in GitHub Actions
 
-> **Not in a release tag yet.** No `vX.Y.Z` tag of this repository contains `action.yml` yet; until the first one, reference the Action by a commit SHA on `main`. The Action runs the CLI version in its own `packages/cli/package.json` (today `@invariantly/cli@0.0.4`, which has `--base`).
+> **Not in a release tag yet.** No `vX.Y.Z` tag of this repository contains `action.yml` yet; until the first one, reference the Action by a commit SHA on `main`. The Action runs the CLI version in its own `packages/cli/package.json` (today `@invariantly/cli@0.0.5`, which has `--base`).
 
 This repository ships a composite GitHub Action at its root. One step after `actions/checkout` runs `invariantly check --base <the PR's base commit>` with a pinned `@invariantly/cli`:
 
