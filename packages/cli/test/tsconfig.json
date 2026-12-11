@@ -1,0 +1,12 @@
+// Test-only config, not used by `pnpm run build`. packages/cli/tsconfig.json includes only src,
+// so without this file the tsconfig lookup for a test file walks up out of the repository and
+// can load a foreign tsconfig.json (for example one in the user's home directory).
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "declaration": false
+  },
+  "include": ["**/*.ts"]
+}
