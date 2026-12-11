@@ -26,7 +26,7 @@ export const DRAFT_NAME = "invariants.proposed.yaml";
 export const REGISTRY_NAME = "invariants.yaml";
 export const ADDENDUM_NAME = "skip-registry-v1";
 export const DEFAULT_ADDENDUM_URL = new URL("./prompts/skip-registry-v1.md", import.meta.url);
-/** Longest agent string kept in a value of the draft (statement, source, rationale). */
+/** Longest value (statement, source, rationale) a candidate may have after cleaning; a longer one drops the candidate. Values are never cut. */
 export const MAX_VALUE = 2_000;
 /** Longest agent string kept in a comment of the draft (lens, evidence). */
 export const MAX_COMMENT = 200;
@@ -126,7 +126,7 @@ export const MESSAGES = {
     "  You are responsible for staying within your own agreement with the provider.",
     `  One agent, no retries, stopped after 15 min. Afterwards only ${DRAFT_NAME} is created.`,
   ],
-  noneLeft: () => ["✖ propose: no candidate was left to write (outside the repository, empty, already in invariants.yaml, or repeated); nothing was written"],
+  noneLeft: () => ["✖ propose: no candidate was left to write (outside the repository, empty, too long, already in invariants.yaml, or repeated); nothing was written"],
   draftInvalid: (problems: readonly Problem[]) => [
     "✖ propose: the draft did not pass validation; nothing was written",
     ...problems.map((p) => `  ${p.path || "(file)"}  ${printable(p.message, MAX_PRINTED)}`),
@@ -145,6 +145,7 @@ export const MESSAGES = {
   ],
   written: (draft: string) => [`✔ propose: draft written to ${path(draft)}`],
   valueEmpty: (n: number, field: string) => `value-empty: candidate ${n}: ${field} is empty after removing control characters; dropped`,
+  valueTooLong: (n: number, field: string) => `value-too-long: candidate ${n}: ${field} is longer than ${MAX_VALUE} characters; dropped`,
   statementCovered: (n: number, id: string) => `statement-covered: candidate ${n}: same statement as ${printable(id, 40)} in invariants.yaml; dropped`,
   statementRepeated: (n: number, m: number) => `statement-repeated: candidate ${n}: same statement as candidate ${m}; dropped`,
   /** The fixed header of the draft, without the `#` that YAML adds. */
@@ -163,9 +164,9 @@ const YAML_1_1_AMBIGUOUS = /^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|fals
 
 const LINE_SEPARATORS = /[\u2028\u2029\uFEFF]/g;
 
-/** A value of the draft: `printable()` with a 2 000-character cap, without U+2028, U+2029 or U+FEFF. */
+/** A value of the draft: `printable()` with no cap, without U+2028, U+2029 or U+FEFF. Never cut: `filterCandidates` drops a candidate with a value longer than `MAX_VALUE`. */
 export function cleanValue(text: string): string {
-  return printable(text, MAX_VALUE).replace(LINE_SEPARATORS, "");
+  return printable(text, Number.POSITIVE_INFINITY).replace(LINE_SEPARATORS, "");
 }
 
 /** Agent text in a comment of the draft: `printable()` with a 200-character cap, without U+2028, U+2029 or U+FEFF. */
@@ -173,9 +174,9 @@ export function commentText(text: string): string {
   return printable(text, MAX_COMMENT).replace(LINE_SEPARATORS, "");
 }
 
-/** Q2: `printable()` with no cap, NFC, lower case, trim, whitespace runs collapsed, one trailing `.` removed. */
+/** Q2: `printable()` with no cap, NFC, trim, whitespace runs collapsed, one trailing `.` removed. Case is kept: it can change a promise's meaning (#98). */
 export function normaliseStatement(text: string): string {
-  const s = printable(text, Number.POSITIVE_INFINITY).normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
+  const s = printable(text, Number.POSITIVE_INFINITY).normalize("NFC").trim().replace(/\s+/g, " ");
   return s.endsWith(".") ? s.slice(0, -1) : s;
 }
 
@@ -262,7 +263,7 @@ export function buildDraft(candidates: readonly Candidate[], registry: Registry 
   return { text: doc.toString({ lineWidth: 0 }), data, rules };
 }
 
-/** Step 11: the draft text is a valid registry, parses to exactly `data`, and has unique ids none of which is in the registry. */
+/** Step 11: the draft text is a valid registry, parses to exactly `data`, has unique ids none of which is in the registry, and no two rules with the same (normalised) statement. */
 export function checkDraft(text: string, data: DraftData, registryIds: readonly string[], schema: object): Problem[] {
   const problems: Problem[] = [];
   const result = validateText(text, schema, DRAFT_NAME);
@@ -284,6 +285,13 @@ export function checkDraft(text: string, data: DraftData, registryIds: readonly 
     if (seen.has(rule.id)) problems.push({ path: `/rules/${i}/id`, message: `id ${rule.id} is used twice in the draft` });
     seen.add(rule.id);
   });
+  const statements = new Map<string, number>();
+  data.rules.forEach((rule, i) => {
+    const key = normaliseStatement(rule.statement);
+    const first = statements.get(key);
+    if (first !== undefined) problems.push({ path: `/rules/${i}/statement`, message: `same statement as /rules/${first}/statement` });
+    else statements.set(key, i);
+  });
   return problems;
 }
 
@@ -303,18 +311,19 @@ export function readRegistry(text: string): Registry {
 export interface FilterResult {
   kept: Candidate[];
   warnings: string[];
-  removed: { covered: number; repeated: number; empty: number };
+  removed: { covered: number; repeated: number; empty: number; tooLong: number };
 }
 
 /**
  * Step 10 after the source check: drops candidates with a value that is empty after cleaning, then
+ * candidates with a value longer than `MAX_VALUE` after cleaning (values are never cut, #98), then
  * candidates whose statement repeats a registry rule's or an earlier candidate's. `number(c)` is the
  * candidate's 1-based place in the agent's output.
  */
 export function filterCandidates(candidates: readonly Candidate[], registry: Registry | undefined, number: (c: Candidate) => number): FilterResult {
   const kept: Candidate[] = [];
   const warnings: string[] = [];
-  const removed = { covered: 0, repeated: 0, empty: 0 };
+  const removed = { covered: 0, repeated: 0, empty: 0, tooLong: 0 };
   const seen = new Map<string, number>();
   for (const c of candidates) {
     const n = number(c);
@@ -322,6 +331,12 @@ export function filterCandidates(candidates: readonly Candidate[], registry: Reg
     if (empty !== undefined) {
       warnings.push(MESSAGES.valueEmpty(n, empty));
       removed.empty += 1;
+      continue;
+    }
+    const tooLong = (["statement", "source", "rationale"] as const).find((field) => Array.from(cleanValue(c[field])).length > MAX_VALUE);
+    if (tooLong !== undefined) {
+      warnings.push(MESSAGES.valueTooLong(n, tooLong));
+      removed.tooLong += 1;
       continue;
     }
     const key = normaliseStatement(c.statement);
@@ -348,7 +363,7 @@ export interface ReportInput {
   promptVersion: string;
   data: DraftData;
   rules: readonly Candidate[];
-  removed: { covered: number; repeated: number; outside: number; empty: number };
+  removed: { covered: number; repeated: number; outside: number; empty: number; tooLong: number };
   hasRegistry: boolean;
 }
 
@@ -370,6 +385,7 @@ function humanReport({ draft, promptVersion, data, rules, removed, hasRegistry }
     [removed.repeated, "repeated"],
     [removed.outside, "outside the repository"],
     [removed.empty, "empty after removing control characters"],
+    [removed.tooLong, `longer than ${MAX_VALUE} characters`],
   ] as const;
   const parts = gone.filter(([count]) => count > 0).map(([count, what]) => `${count} ${what}`);
   if (parts.length > 0) out.push(`  removed before writing: ${parts.join(", ")}`);
@@ -512,7 +528,7 @@ export async function propose(dir: string, options: { json: boolean; schema: obj
   const result = seams === undefined ? await runAgents([{ prompt }], runOptions) : await runAgents([{ prompt }], runOptions, seams);
   if (!result.ok) return fail(exitCodeFor(result.failure) as 1 | 2, describeFailure(result.failure));
 
-  // 10. Sources (checked, never opened), then empty values, then covered and repeated statements.
+  // 10. Sources (checked, never opened), then empty and too-long values, then covered and repeated statements.
   const place = new Map(result.candidates.map((c, i) => [c, i + 1] as const));
   const sources = await checkSources(root, result.candidates, { lstat });
   const outside = result.candidates.length - sources.kept.length;

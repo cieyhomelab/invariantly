@@ -100,7 +100,7 @@ describe("no subscription advertising", () => {
         { statement: "s", source: "README.md", sourceKind: "documented", evidence: ["README.md:1 x"], rationale: "r", lens: "7" },
         { statement: "t", source: "a.ts", sourceKind: "code-only", evidence: ["a.ts:1 x"], rationale: "r", lens: "other" },
       ],
-      removed: { covered: 1, repeated: 1, outside: 1, empty: 1 },
+      removed: { covered: 1, repeated: 1, outside: 1, empty: 1, tooLong: 1 },
       hasRegistry,
     });
     const texts = [
@@ -123,13 +123,14 @@ describe("no subscription advertising", () => {
       ...(["removed", "gone", "replaced", "unchecked"] as const).flatMap((c) => PROPOSE.writeFailed(draft, "ENOSPC", c)),
       ...PROPOSE.written(draft),
       PROPOSE.valueEmpty(1, "statement"),
+      PROPOSE.valueTooLong(1, "statement"),
       PROPOSE.statementCovered(2, "INV-01"),
       PROPOSE.statementRepeated(3, 1),
       ...PROPOSE.draftHeader("candidates-v3+529e7e6776cd+skip-registry-v1+39605bb6eb1e"),
       ...PROPOSE.report(report(true)),
       ...PROPOSE.report(report(false)),
     ];
-    expect(Object.keys(PROPOSE)).toHaveLength(23);
+    expect(Object.keys(PROPOSE)).toHaveLength(24);
     expect(texts.length).toBeGreaterThan(40);
     expect(texts.filter((line) => DENY.test(line))).toEqual([]);
     expect(texts.filter((line) => line.includes("%"))).toEqual([]);
