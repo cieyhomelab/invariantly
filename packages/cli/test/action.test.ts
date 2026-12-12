@@ -139,6 +139,111 @@ describe("action render()", () => {
     expect(r.log).toContain("unexpected CLI output");
   });
 
+  describe("registry links (#111)", () => {
+    it("[INV-10] counts and lists link problems when they are the only failure, and keeps exit 1", () => {
+      const r = show(fixture("fail-link-problems.json"), 1);
+      expect(r.exit).toBe(1);
+      expect(r.summary).toContain("## ❌ invariantly check: 2 problem(s)");
+      expect(r.log).toContain("❌ invariants.yaml: 2 problem(s)");
+      expect(r.summary).toContain(
+        "### Broken registry links\n\n" +
+          "- `INV-01` `link-not-found` `test/a.test.ts::gone` `/rules/0/tests/0`\n" +
+          "- `INV-02` `link-ambiguous` `test/a.test.ts::twice` `/rules/1/tests/1`\n",
+      );
+      expect(r.log).toContain("  INV-01  link-not-found  test/a.test.ts::gone  [/rules/0/tests/0]");
+      expect(r.log).toContain("  INV-02  link-ambiguous  test/a.test.ts::twice  [/rules/1/tests/1]");
+      expect(r.summary).not.toContain("### Rules without an active test");
+      expect(r.summary).not.toContain("### Markers naming no rule");
+    });
+
+    it("[INV-10] adds link problems to untested rules and unknown markers in the count, after the marker section", () => {
+      const stdout = edit("fail-untested.json", (d) => {
+        d.linkProblems = [{ code: "link-not-found", id: "INV-02", path: "/rules/1/tests/0", test: "test/a.test.ts::x" }];
+      });
+      const r = show(stdout, 1);
+      expect(r.exit).toBe(1);
+      expect(r.summary).toContain("## ❌ invariantly check: 3 problem(s)");
+      expect(r.summary.indexOf("### Markers naming no rule")).toBeLessThan(r.summary.indexOf("### Broken registry links"));
+      expect(r.summary.indexOf("### Broken registry links")).toBeLessThan(r.summary.indexOf("### Contract change"));
+    });
+
+    it("shows link-outside-test-set like any other warning", () => {
+      const r = show(fixture("fail-link-problems.json"), 1);
+      expect(r.summary).toContain("<details><summary>Warnings (1)</summary>");
+      expect(r.summary).toContain("- `link-outside-test-set` `e2e/flow.spec.ts` INV-02: linked test e2e/flow.spec.ts::login is not in the test set");
+      expect(r.log).toContain("  ⚠ link-outside-test-set  e2e/flow.spec.ts  INV-02: linked test");
+    });
+
+    it("[INV-10] lists link-removed and linked-test-removed as advisory reasons with the existing layout", () => {
+      const r = show(fixture("fail-link-problems.json"), 1);
+      expect(r.exit).toBe(1);
+      expect(r.summary).toContain(
+        "### Contract change (advisory — does not fail this job)\n\n" +
+          "- `link-removed` `invariants.yaml` `INV-01`\n" +
+          "- `linked-test-removed` `test/a.test.ts` `INV-02`\n",
+      );
+      expect(r.log).toContain("  link-removed  invariants.yaml  INV-01");
+      expect(r.log).toContain("  linked-test-removed  test/a.test.ts  INV-02");
+      const pass = edit("pass-no-change.json", (d) => {
+        d.linkProblems = [];
+        d.contractChange = { changed: true, reasons: [{ kind: "link-removed", path: "invariants.yaml", ruleId: "INV-01" }] };
+      });
+      const p = show(pass, 0);
+      expect(p.exit).toBe(0);
+      expect(p.summary).toContain("- `link-removed` `invariants.yaml` `INV-01`");
+    });
+
+    it("makes link problem text inert in the summary", () => {
+      const stdout = edit("fail-link-problems.json", (d) => {
+        d.linkProblems[0].test = "a`b.test.ts::<img src=x onerror=alert(1)>\n## heading";
+        d.linkProblems[0].id = "INV-<b>";
+      });
+      const r = show(stdout, 1);
+      expect(r.summary).toContain("- `INV-<b>` `link-not-found` ``a`b.test.ts::<img src=x onerror=alert(1)> ## heading`` `/rules/0/tests/0`");
+      expect(r.summary).not.toContain("\n## heading");
+      expect(r.log).not.toContain("\n## heading");
+    });
+
+    // Golden outputs were produced by the renderer before #111 (fixtures without linkProblems,
+    // the shape older CLIs emit); a CLI with registry links emits linkProblems: [] for the same registry.
+    const golden = JSON.parse(fixture("render-golden.json")) as {
+      version: string;
+      cases: Record<string, { fixture: string; exit: number; base: string | null; output: Rendered }>;
+    };
+    const goldenCases = Object.entries(golden.cases).map(([name, c]) => ({ name, ...c, base: c.base ?? undefined }));
+
+    it("covers every marker-only fixture with and without a base", () => {
+      expect(goldenCases).toHaveLength(12);
+    });
+
+    it.each(goldenCases)("[INV-10] renders $name byte-identically to before registry links", ({ fixture: file, exit, base, output }) => {
+      const stdout = fixture(file);
+      expect(JSON.parse(stdout)).not.toHaveProperty("linkProblems");
+      expect(render({ stdout, stderr: "", exit, base, version: golden.version })).toEqual(output);
+    });
+
+    it.each(goldenCases)("[INV-10] renders $name byte-identically with an empty linkProblems", ({ fixture: file, exit, base, output }) => {
+      const stdout = edit(file, (d) => { d.linkProblems = []; });
+      expect(render({ stdout, stderr: "", exit, base, version: golden.version })).toEqual(output);
+    });
+
+    const malformed: Array<[string, (d: Record<string, any>) => void, string]> = [
+      ["linkProblems null", (d) => { d.linkProblems = null; }, "linkProblems is not an array"],
+      ["linkProblems an object", (d) => { d.linkProblems = { code: "link-not-found" }; }, "linkProblems is not an array"],
+      ["a null link problem", (d) => { d.linkProblems = [null]; }, "linkProblems[0] is malformed"],
+      ["a link problem without test", (d) => { delete d.linkProblems[1].test; }, "linkProblems[1] is malformed"],
+      ["a link problem whose code is not a string", (d) => { d.linkProblems[0].code = 1; }, "linkProblems[0] is malformed"],
+      ["a link problem whose id is not a string", (d) => { d.linkProblems[0].id = ["INV-01"]; }, "linkProblems[0] is malformed"],
+      ["a link problem whose path is not a string", (d) => { d.linkProblems[0].path = 0; }, "linkProblems[0] is malformed"],
+    ];
+    it.each(malformed)("[INV-10] exits 2 with 'unexpected CLI output' for %s", (_name, change, reason) => {
+      const r = show(edit("fail-link-problems.json", change), 1);
+      expect(r.exit).toBe(2);
+      expect(r.summary).toContain("unexpected CLI output");
+      expect(r.summary).toContain(reason);
+    });
+  });
+
   it("makes repository text inert in the summary", () => {
     const stdout = edit("fail-untested.json", (d) => {
       d.unknownMarkers[0].file = "a`b<script>.test.ts";
@@ -299,6 +404,16 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     const r = runAction(ws, { INV_BASE: git(ws, "rev-parse", "HEAD") });
     expect(r.status).toBe(1);
     expect(r.summary).toContain("`INV-01` no active test");
+  });
+
+  it("[INV-10] fails the job and lists the link when a registry link is the only problem", () => {
+    const ws = workspace();
+    writeFileSync(join(ws, "invariants.yaml"), `${readFileSync(join(ws, "invariants.yaml"), "utf8")}    tests:\n      - a.test.ts::gone\n`);
+    const r = runAction(ws, { INV_EVENT: "push" });
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("## ❌ invariantly check: 1 problem(s)");
+    expect(r.summary).toContain("- `INV-01` `link-not-found` `a.test.ts::gone` `/rules/0/tests/0`");
+    expect(r.stdout).toContain("INV-01  link-not-found  a.test.ts::gone  [/rules/0/tests/0]");
   });
 
   it("[INV-10] exits 2 with 'could not install' when the install fails", () => {
