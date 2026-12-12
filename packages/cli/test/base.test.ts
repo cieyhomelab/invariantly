@@ -201,6 +201,31 @@ describe("check --base: contract-change reasons", () => {
     ]);
   });
 
+  it("[INV-09] reads an -m conjunction of `not NAME` terms: a guard that gains any deselected mark is marker-removed", async () => {
+    const guard = (id: string, mark = "") => `import pytest\n\n${mark}@pytest.mark.invariant("${id}")\ndef test_a():\n    pass\n`;
+    const pytestIni = `[pytest]\naddopts = -m "(not integration) and not e2e"\n`;
+    const base: Files = {
+      ...baseFiles,
+      "invariants.yaml": registry([{ id: "INV-01" }, { id: "INV-02" }, { id: "INV-03" }]),
+      "pytest.ini": pytestIni,
+      "tests/test_a.py": guard("INV-01"),
+      "tests/test_b.py": guard("INV-02"),
+      "tests/test_c.py": guard("INV-03"),
+    };
+    const r = await reasons(
+      {
+        "tests/test_a.py": guard("INV-01", "@pytest.mark.integration\n"),
+        "tests/test_b.py": guard("INV-02", "@pytest.mark.e2e\n"),
+        "tests/test_c.py": guard("INV-03", "@pytest.mark.smoke\n"),
+      },
+      base,
+    );
+    expect(r).toEqual([
+      { kind: "marker-removed", path: "tests/test_a.py", ruleId: "INV-01" },
+      { kind: "marker-removed", path: "tests/test_b.py", ruleId: "INV-02" },
+    ]);
+  });
+
   it("[INV-09] reports a deleted or renamed-away guarding test as marker-removed", async () => {
     expect(await reasons({ "test/a.test.ts": `it("[INV-01] a", () => {});\nit("b without marker", () => {});\n` })).toEqual([
       { kind: "marker-removed", path: "test/a.test.ts", ruleId: "INV-02" },
