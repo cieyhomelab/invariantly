@@ -63,6 +63,16 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
+        },
+        "tests": {
+          "description": "Tests that guard this rule, each as <file>::<test name>: the file relative to the registry's directory with / separators, then the pytest node path (Class::test_name) or the vitest describe and test titles joined by ' > '. invariantly check counts an active linked test exactly like a marker.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![A-Za-z]:)(?!/)(?!\\.\\.?/)(?!(?:(?:[^\\\\:/]|:(?!:))*/)*\\.\\.(?:/|::))(?:[^\\\\:]|:(?!:))+::[\\s\\S]+$"
+          },
+          "uniqueItems": true
         }
       }
     }

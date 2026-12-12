@@ -72,7 +72,15 @@ function describe(error: ErrorObject): Problem {
     case "const":
       return { path, message: `must be ${JSON.stringify(error.params.allowedValue)}` };
     case "pattern":
+      if (/^\/rules\/\d+\/tests\/\d+$/.test(path)) {
+        return {
+          path,
+          message: "must be <file>::<test name>, with the file relative to the registry's directory using / (no leading / or ./, no .. segment, no backslash or drive letter)",
+        };
+      }
       return { path, message: "must look like INV-01" };
+    case "uniqueItems":
+      return { path, message: `must not repeat an entry (items ${String(error.params.i)} and ${String(error.params.j)} are the same)` };
     default:
       return { path, message: error.message ?? "is invalid" };
   }

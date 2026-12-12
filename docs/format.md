@@ -2,7 +2,7 @@
 
 The registry is a YAML file, `invariants.yaml`, at the root of the repository. It is the source of truth for the promises the application makes. The machine-readable definition is [`schema/invariants.v0.schema.json`](../schema/invariants.v0.schema.json); this page explains it.
 
-Version 0 is a draft. It may change before 1.0; every change will bump `version`.
+Version 0 is a draft and may change before 1.0. A breaking change (removing or renaming a field, making a field required, narrowing an allowed value, changing a field's meaning) introduces a new `version` with its own schema file. While the package is 0.0.x, a maintainer may approve a compatible change, such as a new optional field, within version 0 instead; the pull request says so explicitly and this page records it under [Changes within version 0](#changes-within-version-0). See `BACKWARD_COMPATIBILITY.md` §1.
 
 ## Top level
 
@@ -23,12 +23,44 @@ Version 0 is a draft. It may change before 1.0; every change will bump `version`
 | `status` | no | `approved` (a person accepted it), `proposed` (not reviewed yet, the default), `to-confirm` (inferred from code; may describe a bug). |
 | `check` | no | `example`, `integration`, `architecture`, `graph`, `property` or `stateful`. |
 | `components` | no | Paths or component names the rule watches. |
+| `tests` | no | Tests that guard the rule, as a list of unique [test identifiers](#test-identifiers) (`<file>::<name>`). `invariantly check` counts an active linked test exactly like a marker. Needs a CLI later than 0.0.6 (see [Changes within version 0](#changes-within-version-0)). |
+
+## Changes within version 0
+
+| Change | Approved in place | Registries before the change | Older CLIs |
+|---|---|---|---|
+| New optional rule field `tests` (registry links, see [Test identifiers](#test-identifiers)) | yes, by a maintainer, in the pull request that added it (2026-12) | stay valid and mean the same | `@invariantly/cli` 0.0.6 and earlier, and a GitHub Action pinned to them, report a registry that uses `tests` as invalid (`unknown field "tests"`, exit `1`). Use a CLI and Action released after 0.0.6. |
 
 ## Linking tests to rules
 
 A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links tests to rules and fails when a rule has no active test or a marker names a rule that does not exist. It reads files as text and never runs Python or pytest.
 
 Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check` also reports, without changing the exit code, every changed contract path, every rule added, removed or re-worded (`statement` or `status`), and every guarding test removed (`marker-removed`) or newly skipped (`skip-added`) since the merge base of `<ref>` and `HEAD`. A test moved from one file to another keeps its coverage and is not reported.
+
+### Test identifiers
+
+A rule can also list its tests in the registry, in the optional `tests` field, instead of (or as well as) a marker in the test file. Each entry is one **test identifier**, `<file>::<name>`:
+
+```yaml
+rules:
+  - id: INV-03
+    statement: Validation only reads the registry; it never writes, moves or deletes any file.
+    source: README
+    rationale: A checker that rewrites the file it checks could quietly change the promises it guards.
+    tests:
+      - "packages/cli/test/validate.test.ts::validateFile > never writes to disk"
+      - "tests/test_registry.py::TestValidate::test_read_only"
+```
+
+- `<file>` is the path relative to the registry's directory, with `/` separators: the same form as `links[].file` in `check --json`. It has no leading `/` or `./`, no `..` segment, no backslash and no drive letter (`C:`); `validate` rejects such an entry. The identifier is split at its first `::`.
+- **vitest:** `<name>` is the titles of the enclosing `describe` calls and of the test, outermost first, joined by ` > ` (space, `>`, space), exactly as written in the source: `orders > refunds > never exceeds the payment`. A title that contains ` > ` is allowed. An `it.each` / `describe.each` test is linked by its title as written (`adds %i`), not by the expanded names. A test whose title, or an enclosing suite's title, is not a plain `'…'` or `"…"` string literal (a template literal, a variable) cannot be linked.
+- **pytest:** `<name>` is the node path that `check --json` reports in `links[].test` (`Class::Nested::test_name`, or `test_name`), so the whole identifier is pytest's node id: `pytest "<identifier>"` runs that test when pytest's rootdir is the registry's directory. A parametrised test is linked by its function (`test_x`, not `test_x[1]`).
+- Only tests are linkable: an identifier that names a `describe` or a pytest class is reported as not found.
+- Matching is exact string equality after Unicode NFC on both sides: no case folding, no whitespace collapsing, no prefix match.
+- The identifier changes when the file is moved or renamed or a title changes. That is intended: the link must then be edited, and `check` fails until it is (see below). Markers keep their coverage when a test moves; registry links do not.
+- `validate` checks only the shape (a non-empty string with a path, `::` and a name; no repeats). Whether the test exists is `check`'s job.
+
+Use markers where test files may be edited, so a reader of the test sees that it guards a rule; use registry links where test files should not change.
 
 ### vitest
 
