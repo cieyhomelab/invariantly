@@ -9,7 +9,7 @@ A link is a marker on a test that names the rule the test proves. `check` reads 
 - **vitest:** the rule id in brackets in the test name, by convention at the start, or in the name of an enclosing `describe`: `it("[INV-02] reports every missing field", …)`.
 - **pytest:** the decorator `@pytest.mark.invariant("INV-02")` on a test function or a `Test*` class. Only this literal spelling is read; an alias such as `from pytest import mark` is ignored. One marker may list several ids: `@pytest.mark.invariant("INV-01", "INV-02")`.
 
-A skipped test does not count. See [format.md → Linking tests to rules](format.md#linking-tests-to-rules) for everything `check` reads.
+A skipped test does not count, and neither does a test that the project's pytest configuration deselects by default, for example with `addopts = "-m 'not integration'"` (see [format.md → pytest → Configuration](format.md#pytest)). See [format.md → Linking tests to rules](format.md#linking-tests-to-rules) for everything `check` reads.
 
 ## The prompt
 
@@ -43,7 +43,13 @@ Link the rules in invariants.yaml to the existing tests that prove them.
    unsure, leave the rule unlinked. A missing link is better than a wrong
    one.
 
-5. If the project uses pytest, register the marker in its existing pytest
+5. A test that the project's pytest configuration deselects by default
+   (for example addopts with -m "not integration") does not count for
+   check. Prefer a test that runs in the default selection. If only a
+   deselected test proves the rule, leave the rule unlinked and report it
+   as still unlinked, saying why.
+
+6. If the project uses pytest, register the marker in its existing pytest
    configuration (pytest.ini, pyproject.toml, tox.ini or setup.cfg), for
    example in pyproject.toml:
        [tool.pytest.ini_options]
@@ -51,7 +57,7 @@ Link the rules in invariants.yaml to the existing tests that prove them.
    Do not create a new configuration file if one already exists. If there
    is none, do not create one; say so in your report.
 
-6. Finish by running:
+7. Finish by running:
        invariantly validate
        invariantly check
    (or npx @invariantly/cli validate / check if invariantly is not
