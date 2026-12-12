@@ -3,7 +3,9 @@
 Lets a maintainer see, from `invariantly check --base <ref>`, whether a branch changes a promise and why, without reading the whole diff.
 
 ## Requirement: Contract-change report against a base ref
-The system SHALL, when `check` runs with `--base <ref>`, compare the merge base of `<ref>` and `HEAD` with `HEAD` and report whether the change is a contract change, with one reason per finding, without changing the exit code.
+The system SHALL report, without changing the exit code, every reason it reports today, plus `link-removed` for a registry link removed since the merge base, `linked-test-removed` for an unchanged link whose test no longer resolves, and `skip-added` for a registry-linked test that became inactive.
+
+When `check` runs with `--base <ref>`, it compares the merge base of `<ref>` and `HEAD` with `HEAD` and reports whether the change is a contract change, with one reason per finding.
 
 ### Scenario: Contract path changed
 - WHEN a branch changes a file that matches a `contract_paths` glob and `check --base main` runs
@@ -49,4 +51,9 @@ The system SHALL, when `check` runs with `--base <ref>`, compare the merge base 
 - WHEN `check --base` runs on any repository
 - THEN no file, ref or index entry changes, `check` starts no process, and no network or AI call is made
 
+### Scenario: Linked test deleted
+- WHEN a PR deletes a test that a registry link names, and leaves the link
+- THEN `check --base` reports `linked-test-removed` with the rule id, and `check` exits `1` because of `link-not-found`
+
 Source: .ai/specs/2026-12-06-check-base-contract-change.md
+Source: .ai/specs/2026-12-12-link-tests-to-rules.md

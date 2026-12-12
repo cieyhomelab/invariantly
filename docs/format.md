@@ -33,9 +33,9 @@ Version 0 is a draft and may change before 1.0. A breaking change (removing or r
 
 ## Linking tests to rules
 
-A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. `invariantly check` links tests to rules and fails when a rule has no active test or a marker names a rule that does not exist. It reads files as text and never runs Python or pytest.
+A test that guards a rule carries its id: `[INV-02]` in the test name (or an enclosing `describe` name) in vitest, `@pytest.mark.invariant("INV-02")` in pytest. A rule can also name its tests in the registry, in its `tests` list (see [Test identifiers](#test-identifiers)). `invariantly check` links tests to rules and fails when a rule has no active test, a marker names a rule that does not exist, or a `tests` entry names no test or several. It reads files as text and never runs Python or pytest.
 
-Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check` also reports, without changing the exit code, every changed contract path, every rule added, removed or re-worded (`statement` or `status`), and every guarding test removed (`marker-removed`) or newly skipped (`skip-added`) since the merge base of `<ref>` and `HEAD`. A test moved from one file to another keeps its coverage and is not reported.
+Usage: `invariantly check [file] [--json] [--base <ref>]`. With `--base`, `check` also reports, without changing the exit code, every changed contract path, every rule added, removed or re-worded (`statement` or `status`), every registry link removed from a rule (`link-removed`), and every guarding test removed (`marker-removed`, or `linked-test-removed` for a registry link that no longer resolves) or newly skipped (`skip-added`) since the merge base of `<ref>` and `HEAD`. A marked test moved from one file to another keeps its coverage and is not reported; a registry-linked test that moves breaks its link (see below).
 
 ### Test identifiers
 
@@ -60,7 +60,20 @@ rules:
 - The identifier changes when the file is moved or renamed or a title changes. That is intended: the link must then be edited, and `check` fails until it is (see below). Markers keep their coverage when a test moves; registry links do not.
 - `validate` checks only the shape (a non-empty string with a path, `::` and a name; no repeats). Whether the test exists is `check`'s job.
 
-Use markers where test files may be edited, so a reader of the test sees that it guards a rule; use registry links where test files should not change.
+**How `check` resolves a registry link.** `check` builds the identifier of every test it scans, active or not, and looks each `tests` entry up among them. It opens no file for a link beyond the scan it already does. A rule is covered when at least one active test is linked to it by a marker or by a registry link; the activity rules are the same for both (below).
+
+| Situation | Result | Coverage |
+|---|---|---|
+| exactly one scanned test has the identifier, and it is active | linked (`links[]`, `via: "registry"`) | yes |
+| exactly one scanned test has it, but it is skipped, todo, `xfail`, in a skipped suite or deselected by `-m` | linked, `active: false` | no; the rule is untested and the test counts in `skipped` |
+| the file is not in the scanned set (not a test file, under `node_modules`, `venv`, a dot-directory, outside `testpaths`, not matched by `python_files`, under `norecursedirs`), or Python coverage is withheld (unsupported `-m`) | `link-outside-test-set` warning | no |
+| the file is scanned but has a lexical fault | the existing `lexical-fault` warning | no |
+| no scanned test has the identifier and the file is not excluded (absent, renamed, or present without such a test; or the identifier names a suite) | **`link-not-found`** in `linkProblems[]`, exit `1` | no |
+| more than one scanned test has it | **`link-ambiguous`** in `linkProblems[]`, exit `1` | no |
+
+A test linked by a marker and by the registry counts once; both links are listed in `links[]`, each with its own `via`. A rule whose only link is broken is reported both as untested and in `linkProblems[]`. With `--base`, `link-removed` is reported for a `tests` entry of a rule at the merge base that is missing from that rule at `HEAD` (including an entry rewritten after a rename; the new entry is not reported on its own), `linked-test-removed` for an unchanged entry whose test file changed and whose test resolved at the merge base but is not found at `HEAD`, and `skip-added` for an unchanged entry whose test became inactive. A changed body of a linked test is not reported.
+
+Use markers where test files may be edited, so a reader of the test sees that it guards a rule; use registry links where test files should not change. A registry link is not visible in the test file, so someone may weaken a linked test without knowing it guards a rule; deletion, renaming and skipping are still caught.
 
 ### vitest
 
@@ -94,7 +107,7 @@ In `.tsx`, `.jsx`, `.js`, `.mjs` and `.cjs` files the scanner reads JSX elements
 
 **Lexical faults.** If a Python file has an unterminated string or unbalanced brackets, `check` reports `file:line:column` of the first fault as a `lexical-fault` warning and the file supplies no coverage. Unknown ids in complete markers before the fault are still reported.
 
-**Report.** In `check --json`, `links[].test` is the pytest node path (`Class::Nested::test_name`, or `test_name`), so you can run `pytest file::name`; `line` is the `def` or `class` line, not the decorator. The file counts toward `testFileCount`.
+**Report.** In `check --json`, `links[].test` is the pytest node path (`Class::Nested::test_name`, or `test_name`), so you can run `pytest file::name`; `links[].ref` is the full identifier (`file::name`); `line` is the `def` or `class` line, not the decorator. The file counts toward `testFileCount`.
 
 **Known limits.** `check` does not see runtime skips inside a test body, `pytest.importorskip`, marks added by `conftest.py` hooks, command-line or environment options, or aliased markers. A marked test that pytest skips or deselects at runtime for those reasons counts as active. `check` understands an `-m` expression only when it is a conjunction of `not NAME` terms; any other `-m` in `addopts` withholds all Python coverage (see *Configuration*).
 
