@@ -175,9 +175,9 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
       faulted.add(rel);
       continue;
     }
+    indexJsTests(index, rel, scan.tests);
     for (const t of scan.tests) {
       const ref = jsTestRef(rel, t);
-      if (ref !== undefined) index.add({ kind: t.kind, file: rel, line: t.line, test: t.name, active: t.active, ref, conditional: false });
       if (t.kind !== "test") continue;
       for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active, via: "marker", ...(ref !== undefined ? { ref } : {}) });
     }
@@ -195,11 +195,10 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
       faulted.add(rel);
       continue;
     }
+    indexPytestTests(index, rel, scan.tests, pytest!.deselect);
     for (const t of scan.tests) {
       const deselected = t.marks.some((mark) => pytest!.deselect.includes(mark));
       const ref = `${rel}::${t.name}`;
-      // A test deselected by `-m` is inactive for a registry link, as a skipped one is.
-      index.add({ kind: t.kind, file: rel, line: t.line, test: t.name, active: t.active && !deselected, ref, conditional: t.conditional && !deselected });
       if (t.kind !== "test" || t.markers.length === 0) continue;
       if (deselected) continue;
       if (t.conditional) warnConditional(rel, t);
@@ -313,6 +312,30 @@ export class TestIndex {
     if (tests.length === 1) return { kind: "resolved", test: tests[0]! };
     if (tests.length > 1) return { kind: "ambiguous", count: tests.length };
     return matches.length > 0 ? { kind: "suite" } : { kind: "none" };
+  }
+}
+
+/** Adds every test and suite of a vitest file whose titles are literal to the index. */
+export function indexJsTests(index: TestIndex, rel: string, tests: FoundTest[]): void {
+  for (const t of tests) {
+    const ref = jsTestRef(rel, t);
+    if (ref !== undefined) index.add({ kind: t.kind, file: rel, line: t.line, test: t.name, active: t.active, ref, conditional: false });
+  }
+}
+
+/** Adds every collected test and test class of a pytest file to the index; a test deselected by `-m` is inactive. */
+export function indexPytestTests(index: TestIndex, rel: string, tests: PytestTest[], deselect: string[]): void {
+  for (const t of tests) {
+    const deselected = t.marks.some((mark) => deselect.includes(mark));
+    index.add({
+      kind: t.kind,
+      file: rel,
+      line: t.line,
+      test: t.name,
+      active: t.active && !deselected,
+      ref: `${rel}::${t.name}`,
+      conditional: t.conditional && !deselected,
+    });
   }
 }
 

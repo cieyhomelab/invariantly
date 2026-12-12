@@ -416,3 +416,154 @@ describe("check --base with markers only: characterization", () => {
     expect(Object.keys(doc).slice(-2)).toEqual(["contractChange", "warnings"]);
   }, 30_000);
 });
+
+// Registry links (spec 2026-12-12-link-tests-to-rules, phase 1, step 5).
+describe("check --base with registry links", () => {
+  const linkedRegistry = (rules: { id: string; tests?: string[]; statement?: string }[], paths = ["src/core/**", "invariants.yaml"]) =>
+    `version: 0\nrules:\n${rules
+      .map((r) =>
+        `  - id: ${r.id}\n    statement: ${r.statement ?? `Rule ${r.id} holds.`}\n    source: s\n    rationale: r\n` +
+        (r.tests ? `    tests:\n${r.tests.map((t) => `      - ${JSON.stringify(t)}\n`).join("")}` : ""),
+      )
+      .join("")}contract_paths:\n${paths.map((p) => `  - ${JSON.stringify(p)}\n`).join("")}`;
+  const vitest = `describe("orders", () => {\n  it("ship after payment", () => {});\n  it("refund", () => {});\n});\n`;
+  const pytest = `import pytest\n\nclass TestOrders:\n    def test_paid(self):\n        pass\n`;
+  const linkedBase: Files = {
+    "invariants.yaml": linkedRegistry([
+      { id: "INV-01", tests: ["test/a.test.ts::orders > ship after payment"] },
+      { id: "INV-02", tests: ["tests/test_b.py::TestOrders::test_paid", "test/a.test.ts::orders > refund"] },
+    ]),
+    "test/a.test.ts": vitest,
+    "tests/test_b.py": pytest,
+    "src/core/x.ts": "1",
+  };
+
+  it("[INV-09] reports link-removed for a tests entry removed from a rule, with the registry path and rule id", async () => {
+    const r = await reasons(
+      { "invariants.yaml": linkedRegistry([{ id: "INV-01" }, { id: "INV-02", tests: ["tests/test_b.py::TestOrders::test_paid", "test/a.test.ts::orders > refund"] }]) },
+      linkedBase,
+    );
+    expect(r).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "link-removed", path: "invariants.yaml", ruleId: "INV-01" },
+    ]);
+  });
+
+  it("[INV-09] a link rewritten after a rename is link-removed; the new entry is not reported on its own", async () => {
+    const r = await reasons(
+      {
+        "invariants.yaml": linkedRegistry([
+          { id: "INV-01", tests: ["test/a.test.ts::orders > ships after payment"] },
+          { id: "INV-02", tests: ["tests/test_b.py::TestOrders::test_paid", "test/a.test.ts::orders > refund"] },
+        ]),
+        "test/a.test.ts": vitest.replace("ship after payment", "ships after payment"),
+      },
+      linkedBase,
+    );
+    expect(r).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "link-removed", path: "invariants.yaml", ruleId: "INV-01" },
+    ]);
+  });
+
+  it("[INV-09] reports linked-test-removed for an unchanged link whose vitest or pytest test was deleted or renamed", async () => {
+    const r = await reasons(
+      {
+        "test/a.test.ts": `describe("orders", () => {\n  it("refund", () => {});\n});\n`,
+        "tests/test_b.py": `import pytest\n\nclass TestOrders:\n    def test_paid_first(self):\n        pass\n`,
+      },
+      linkedBase,
+    );
+    expect(r).toEqual([
+      { kind: "linked-test-removed", path: "test/a.test.ts", ruleId: "INV-01" },
+      { kind: "linked-test-removed", path: "tests/test_b.py", ruleId: "INV-02" },
+    ]);
+    expect(await reasons({ "tests/test_b.py": null }, linkedBase)).toEqual([{ kind: "linked-test-removed", path: "tests/test_b.py", ruleId: "INV-02" }]);
+  });
+
+  it("[INV-09] a test moved to another file breaks an unchanged link (linked-test-removed); editing the link gives link-removed", async () => {
+    const moved: Files = {
+      "test/a.test.ts": `describe("orders", () => {\n  it("refund", () => {});\n});\n`,
+      "test/moved.test.ts": `describe("orders", () => {\n  it("ship after payment", () => {});\n});\n`,
+    };
+    expect(await reasons(moved, linkedBase)).toEqual([{ kind: "linked-test-removed", path: "test/a.test.ts", ruleId: "INV-01" }]);
+    const edited = await reasons(
+      {
+        ...moved,
+        "invariants.yaml": linkedRegistry([
+          { id: "INV-01", tests: ["test/moved.test.ts::orders > ship after payment"] },
+          { id: "INV-02", tests: ["tests/test_b.py::TestOrders::test_paid", "test/a.test.ts::orders > refund"] },
+        ]),
+      },
+      linkedBase,
+    );
+    expect(edited).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "link-removed", path: "invariants.yaml", ruleId: "INV-01" },
+    ]);
+  });
+
+  it("[INV-09] reports skip-added for a registry-linked vitest or pytest test that became inactive", async () => {
+    const r = await reasons(
+      {
+        "test/a.test.ts": vitest.replace(`it("ship after payment"`, `it.skip("ship after payment"`),
+        "tests/test_b.py": pytest.replace("    def test_paid", "    @pytest.mark.skip\n    def test_paid"),
+      },
+      linkedBase,
+    );
+    expect(r).toEqual([
+      { kind: "skip-added", path: "test/a.test.ts", ruleId: "INV-01" },
+      { kind: "skip-added", path: "tests/test_b.py", ruleId: "INV-02" },
+    ]);
+  });
+
+  it("[INV-09] reports skip-added for a registry-linked pytest test that gains a mark deselected by -m", async () => {
+    const r = await reasons(
+      { "tests/test_b.py": pytest.replace("    def test_paid", "    @pytest.mark.slow\n    def test_paid") },
+      { ...linkedBase, "pytest.ini": `[pytest]\naddopts = -m "not slow"\n` },
+    );
+    expect(r).toEqual([{ kind: "skip-added", path: "tests/test_b.py", ruleId: "INV-02" }]);
+  });
+
+  it("[INV-09] a removed rule reports its links as link-removed next to the registry reason", async () => {
+    const r = await reasons({ "invariants.yaml": linkedRegistry([{ id: "INV-02", tests: ["tests/test_b.py::TestOrders::test_paid", "test/a.test.ts::orders > refund"] }]) }, linkedBase);
+    expect(r).toEqual([
+      { kind: "contract-path", path: "invariants.yaml" },
+      { kind: "registry", path: "invariants.yaml", ruleId: "INV-01" },
+      { kind: "link-removed", path: "invariants.yaml", ruleId: "INV-01" },
+    ]);
+  });
+
+  it("[INV-09] invents no link reason from a lexical fault, an unchanged file or a file outside the test set", async () => {
+    expect(await reasons({ "test/a.test.ts": vitest + "const t = `never closed;\n" }, linkedBase)).toEqual([]);
+    expect(await reasons({ "src/app.ts": "2" }, linkedBase)).toEqual([]);
+    const outside: Files = {
+      ...linkedBase,
+      "invariants.yaml": linkedRegistry([{ id: "INV-01", tests: ["src/helpers.ts::orders > ship after payment"] }]),
+      "src/helpers.ts": vitest,
+    };
+    expect(await reasons({ "src/helpers.ts": "export {};\n" }, outside)).toEqual([]);
+  });
+
+  it("[INV-09] reports the test file relative to the repository root for a registry in a subdirectory", async () => {
+    const root = fixture(
+      { "app/invariants.yaml": linkedBase["invariants.yaml"]!, "app/test/a.test.ts": vitest, "app/tests/test_b.py": pytest },
+      { "app/test/a.test.ts": `describe("orders", () => {\n  it("refund", () => {});\n});\n` },
+    );
+    const r = await compareWithBase(join(root, "app", "invariants.yaml"), schema, "main");
+    expect(r.contractChange.reasons).toEqual([{ kind: "linked-test-removed", path: "app/test/a.test.ts", ruleId: "INV-01" }]);
+  });
+
+  it("[INV-09] on the CLI: a deleted linked test is linked-test-removed and check exits 1 for link-not-found", () => {
+    const root = fixture(linkedBase, { "test/a.test.ts": `describe("orders", () => {\n  it("refund", () => {});\n});\n` });
+    const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: "utf8" });
+    const json = run("check", "invariants.yaml", "--base", "main", "--json");
+    expect(json.status).toBe(1);
+    const doc = JSON.parse(json.stdout);
+    expect(doc.contractChange).toEqual({ changed: true, reasons: [{ kind: "linked-test-removed", path: "test/a.test.ts", ruleId: "INV-01" }] });
+    expect(doc.linkProblems).toEqual([{ code: "link-not-found", id: "INV-01", path: "/rules/0/tests/0", test: "test/a.test.ts::orders > ship after payment" }]);
+    const human = run("check", "invariants.yaml", "--base", "main");
+    expect(human.status).toBe(1);
+    expect(human.stdout).toContain("  linked-test-removed  test/a.test.ts  INV-01");
+  }, 30_000);
+});
