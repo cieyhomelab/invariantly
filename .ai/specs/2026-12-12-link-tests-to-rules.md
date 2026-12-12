@@ -7,7 +7,7 @@ Extends: .ai/specs/2026-12-06-check-pytest-markers.md
 
 Source: issue #108. Design authority: the owner decision of 2026-12-12 (D32 in `.ai/specs/product-brief.md`), D14, D27, D29, D31, R01–R03, R07, R09, N03, `BACKWARD_COMPATIBILITY.md` §1–§4, `AGENTS.md`, the merged code (`check.ts`, `base.ts`, `runner.ts`, `propose.ts`, `index.ts`; INV-05 to INV-20). Related: #79, #28, #30, #61.
 
-**Status: design only.** The owner answered Q1–Q8 on 2026-12-12 (below). Q9 stays open and is non-blocking. Under D32 and the owner's Q8 answer, the measurement in *Measurement plan* gates phase 2 (the `link` command) only. Phase 1 (registry links in the format and in `check` / `check --base`) may be implemented before the measurement, as its own `contract-change` PR with a maintainer's approval.
+**Status: design only; phase 0 passed on 2026-12-12, phase 2 is unblocked.** The owner answered Q1–Q8 on 2026-12-12 (below). Q9 stays open and is non-blocking. Under D32 and the owner's Q8 answer, the measurement in *Measurement plan* gates phase 2 (the `link` command) only. It was run on 2026-12-12 and passed (precision 96.6%, rule recall 88.9%; `.ai/specs/research/2026-12-12-link-measurement.md`), so phase 2 is unblocked. Phase 1 (registry links in the format and in `check` / `check --base`) may be implemented before the measurement, as its own `contract-change` PR with a maintainer's approval.
 
 ## 📝 Owner answers (2026-12-12) and open questions
 
@@ -198,7 +198,9 @@ For each link give one sentence saying which assertion checks which part of the 
 Return only the JSON your output format asks for. Rules for which you found no test you are sure of: leave them out.
 ````
 
-The tool, not the prompt, enforces existence, activity and uniqueness (step 11). The prompt's job is to keep precision high. Its effect is unmeasured until the measurement below.
+The tool, not the prompt, enforces existence, activity and uniqueness (step 11). The prompt's job is to keep precision high. Its effect was measured once in phase 0 (2026-12-12, hash `ed6861d1ff40`: precision 96.6%, rule recall 88.9%; `.ai/specs/research/2026-12-12-link-measurement.md`).
+
+**Proposed wording change before implementation (unmeasured).** In phase 0 the only large group of dropped proposals (16 of 104), and the cause of 5 of the 6 uncovered rules, was tests deselected by the project's default pytest selection. Before phase 2 ships `link-v1`, the prompt should tell the agent that tests deselected by the project's default test configuration (for example a pytest `-m` expression in `addopts`) do not count, and that it should prefer a test in the default selection. This change is **unmeasured**: it was not part of the measured text, it changes the fixed bytes and therefore the hash, and its effect on precision and recall is unknown.
 
 ## 📝 Measurement plan (gate before implementing `link`, D32, Q8)
 
@@ -320,6 +322,7 @@ Takeaway: one scanner decides whether a test exists and is active, for markers, 
 ## 📝 Risks & Impact Review
 
 - **False coverage from a wrong link (highest risk).** A link that passes the tool's existence and activity checks but does not guard the rule turns `check` green for an unguarded promise (D27). Mitigations: the prompt's precision instruction; the tool's verification; a one-sentence reason per link; owner review of a draft that is never applied automatically; the ≥ 90% precision gate before building. **Residual risk:** after the owner copies a link, nothing re-checks the reason. Proving that a test fails on a violation is R09 (verify), a non-goal here.
+- **The vitest identifier form is unmeasured.** The phase 0 measurement produced only pytest links (0 vitest links), so neither the agent's ability to write the ` > `-joined vitest identifier nor its precision on vitest tests was exercised. Phase 0's result covers pytest only.
 - **Link breakage on rename.** A renamed or moved test breaks its registry link (`link-not-found`, exit 1). That is loud, not silent. `check --base` explains it (`linked-test-removed`), and `link` proposes a replacement. Markers do not have this cost, which is a reason to keep both forms.
 - **No visible label at the test.** With a registry link, a reader of the test file cannot see that the test guards a rule, so someone may weaken or delete it unknowingly. Deletion and skips are still caught (`link-not-found`, `skip-added`). A weakened body is not caught (Q4, #30). The docs recommend markers where test files may be edited, and registry links where they should not be.
 - **Older CLIs reject the new field** (Q1). An adopter pinned to an older Action SHA gets exit 1 after adding `tests`. Documented with the minimum version.
@@ -359,13 +362,13 @@ Takeaway: one scanner decides whether a test exists and is active, for markers, 
 
 ## 📋 Phasing
 
-- **Phase 0, measurement (no code).** Run, judge and record as above. Exit: the owner records pass or fail on the D32 row. Gates phase 2 only.
+- **Phase 0, measurement (no code). Passed on 2026-12-12.** Run, judge and record as above. Exit: the owner records pass or fail on the D32 row. Gates phase 2 only. Result: precision 85 / 88 = 96.6%, rule recall 48 / 54 = 88.9%, minimum size met (`.ai/specs/research/2026-12-12-link-measurement.md`); phase 2 is unblocked.
 - **Phase 1, registry links** (one `contract-change` PR, `risk-high`, maintainer approval; not gated by the measurement, may land before phase 0): schema + `docs/format.md` (Q1 path), `check.ts` resolution and `linkProblems`, `base.ts` reasons, `index.ts` output, BACKWARD_COMPATIBILITY.md, INV-07/08/09 rewording with tests. Works without phase 2.
-- **Phase 2, `invariantly link`** (one `contract-change` PR, `risk-high`; starts only after phase 0 passes): runner second schema, `link.ts`, `prompts/link-v1.md`, INV-21/22, README.
+- **Phase 2, `invariantly link`** (one `contract-change` PR, `risk-high`; unblocked: phase 0 passed on 2026-12-12; consider the unmeasured prompt wording change under *The prompt*): runner second schema, `link.ts`, `prompts/link-v1.md`, INV-21/22, README.
 
 ## 📋 Implementation Plan
 
-Phase 0 has no code. Q1–Q8 are answered. Phase 1 may start before phase 0, as its own `contract-change` PR with a maintainer's approval. Phase 2 starts only after phase 0 passes.
+Phase 0 has no code and passed on 2026-12-12. Q1–Q8 are answered. Phase 1 may start before phase 0, as its own `contract-change` PR with a maintainer's approval. Phase 2 is unblocked.
 
 ### Phase 1: registry links
 
