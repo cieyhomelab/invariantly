@@ -42,8 +42,8 @@ File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`), INV-08 (`chec
 | `2` | usage error or file error (missing file, unknown command, bad flag, no command) | the same | usage error (a file, `--json` or `--base`), or an environment error: `claude` missing or not usable, `CI` set, native Windows | usage error (a second directory, `--base`, a bad flag); `[dir]` missing, not a directory, not in a git work tree or unreadable; nothing to analyse; prompt file missing; or a runner environment error: `CI` set, native Windows, `claude` missing, not usable, not signed in or failing, timeout | as for `analyze`, plus: anything at `invariants.proposed.yaml` before or during the run (left untouched); the root not writable; `invariants.yaml` unreadable or invalid; writing failed (its own file removed) | as for `propose`, with `invariants.links.proposed.yaml`, plus: `invariants.yaml` missing; the test files unreadable |
 
 - **Breaking:** changing any of these meanings, returning `0` for an invalid registry, or reusing `1`/`2` for a new condition.
-- **Compatible:** a new exit code for a genuinely new condition introduced by a new command, documented in the README and `--help`.
-- **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, README and `--help` updated in the same PR, INV-04 and its tests updated with a maintainer's approval.
+- **Compatible:** a new exit code for a genuinely new condition introduced by a new command, documented in `docs/commands.md` and `--help`.
+- **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, `docs/commands.md` and `--help` updated in the same PR, INV-04 and its tests updated with a maintainer's approval.
 
 ### 3. `--json` output
 
@@ -74,7 +74,7 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 - **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
 - **Compatible:** new commands or flags that leave existing invocations unchanged.
 
-`propose`'s draft (since 0.0.5): the file name `invariants.proposed.yaml` at the work-tree root, created only when nothing exists at that path and never overwritten; a format-v0 registry holding only the new rules, with the keys `id`, `statement`, `source`, `rationale` and `status` (`proposed` or `to-confirm`). `validate` and `check` never read it unless it is named. Renaming the file, writing it elsewhere or overwriting an existing one is breaking (INV-19). The comment lines (including the `# source not …` line above a rule kept with a source warning) and the order of rules are for people and are not a contract. The values keep the agent's text except for the cleaning README → *Write a draft registry: `propose`* describes; which candidates count as the same statement (`statement-covered`, `statement-repeated`) may become stricter, so that fewer candidates are dropped, in any release (since 0.0.6, runs of spaces inside a statement count). `--json` is not affected: it always carries the agent's strings unchanged.
+`propose`'s draft (since 0.0.5): the file name `invariants.proposed.yaml` at the work-tree root, created only when nothing exists at that path and never overwritten; a format-v0 registry holding only the new rules, with the keys `id`, `statement`, `source`, `rationale` and `status` (`proposed` or `to-confirm`). `validate` and `check` never read it unless it is named. Renaming the file, writing it elsewhere or overwriting an existing one is breaking (INV-19). The comment lines (including the `# source not …` line above a rule kept with a source warning) and the order of rules are for people and are not a contract. The values keep the agent's text except for the cleaning [docs/commands.md → *Write a draft registry: `propose`*](docs/commands.md#write-a-draft-registry-propose) describes; which candidates count as the same statement (`statement-covered`, `statement-repeated`) may become stricter, so that fewer candidates are dropped, in any release (since 0.0.6, runs of spaces inside a statement count). `--json` is not affected: it always carries the agent's strings unchanged.
 
 `link`'s draft (since 0.0.7): the file name `invariants.links.proposed.yaml` at the work-tree root, created only when nothing exists at that path and never overwritten; top-level keys `links` (per target rule: `id`, then `tests[]` with `test` and `reason`) and `no_test_found` (rule ids). Every `test` is an identifier invariantly built from its own `check` scan for one existing, active test; it is the form a rule's `tests` list accepts. `validate` and `check` never read the draft. Renaming the file, writing it elsewhere, overwriting an existing one, or writing a link invariantly did not verify is breaking (INV-21). The comment lines, the order within a rule and the wording of warnings are for people and are not a contract. Which rules are targets (every rule, in any `status`, with no active marker or registry link) and the drop checks may become stricter, so that fewer links are proposed, in any release; looser is breaking.
 
@@ -105,11 +105,11 @@ File: `action.yml` at the repository root (with `action/run.mjs`), referenced as
 - **Version:** Action tag `vX.Y.Z` runs `@invariantly/cli@X.Y.Z`, the exact version in its own `packages/cli/package.json`; the Action reference (tag or SHA) is the only public version selector. `cli-vX.Y.Z` tags mark npm publishes only. No moving major tag (such as `v0`) before 1.0.
 - **Breaking:** renaming or removing `file`, changing the job-result mapping, letting a contract change fail the job, or requiring more permissions.
 - **Compatible:** changing the default of `file`, adding optional inputs or outputs, changing the summary wording.
-- **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, README updated in the same PR.
+- **Required path:** a major (≥ 1.0) or minor (0.y) bump, a `contract-change` PR, `docs/github-action.md` updated in the same PR.
 
 ## Process for any change here
 
 1. Label the PR `contract-change`; it needs a human maintainer's approval and is never merged by automation.
 2. State in the PR body which surface changes, whether it is breaking, and the version bump it needs.
-3. Update the docs that describe the surface (`README.md`, `docs/format.md`, `--help`) in the same PR.
+3. Update the docs that describe the surface (`README.md`, `docs/commands.md`, `docs/format.md`, `docs/agent-runner.md`, `docs/github-action.md`, `--help`) in the same PR.
 4. Keep the guarding `[INV-NN]` tests green, or change them only together with the rule, with a maintainer's approval.

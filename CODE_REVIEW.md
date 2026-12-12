@@ -10,7 +10,7 @@ Review in this order and stop treating lower items as blockers while a higher on
 2. **Correctness** — does the validator accept exactly what format v0 allows and report every problem?
 3. **Contracts** — exit codes, `--json` output, package exports, the registry format (`BACKWARD_COMPATIBILITY.md`).
 4. **Security** — no credentials, no AI in CI, no writes during validation.
-5. **Tests and docs** — `[INV-NN]` coverage, `docs/format.md` and README in step with the code.
+5. **Tests and docs** — `[INV-NN]` coverage, `docs/commands.md`, `docs/format.md` and README in step with the code.
 
 ## Contract changes
 
@@ -69,7 +69,7 @@ All but the last come from `contract_paths` in `invariants.yaml`; the pipeline c
 
 - `schema/invariants.v0.schema.json` and `docs/format.md` change in the same PR and agree field by field. Divergence is a **major** finding.
 - A format change bumps `version` (see `BACKWARD_COMPATIBILITY.md`).
-- README and `docs/format.md` describe what ships today; roadmap features stay labelled as planned.
+- README and `docs/` describe what ships today; roadmap features stay labelled as planned.
 
 ### Toolchain
 

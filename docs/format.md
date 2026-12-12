@@ -4,6 +4,28 @@ The registry is a YAML file, `invariants.yaml`, at the root of the repository. I
 
 Version 0 is a draft and may change before 1.0. A breaking change (removing or renaming a field, making a field required, narrowing an allowed value, changing a field's meaning) introduces a new `version` with its own schema file. While the package is 0.0.x, a maintainer may approve a compatible change, such as a new optional field, within version 0 instead; the pull request says so explicitly and this page records it under [Changes within version 0](#changes-within-version-0). See `BACKWARD_COMPATIBILITY.md` §1.
 
+## Example
+
+```yaml
+version: 0
+rules:
+  - id: INV-02
+    statement: Every path through the order lifecycle to shipped passes through payment captured.
+    source: ADR-007, "no shipping on credit"
+    rationale: Someone adds a shortcut transition and goods leave the warehouse unpaid.
+    status: approved          # approved | proposed | to-confirm
+    check: graph              # example | integration | architecture | graph | property | stateful
+    components: [orders/lifecycle.ts]
+    tests:                    # optional, since 0.0.7: tests that guard the rule, without a marker
+      - "test/orders.test.ts::orders > never ships unpaid"
+
+contract_paths:               # a change here needs a human (label: contract-change)
+  - orders/lifecycle.ts
+  - invariants.yaml
+```
+
+Required for every rule: `id` (`INV-` plus at least two digits, unique), `statement`, `source`, `rationale`. The other fields are optional; see below.
+
 ## Top level
 
 | Field | Required | Meaning |
