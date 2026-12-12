@@ -259,4 +259,34 @@ describe("link command, in process", () => {
     expect(removed).toEqual([draft]);
     expect(lines.slice(-2)).toEqual(MESSAGES.writeFailed(draft, "ENOSPC", "removed"));
   });
+
+  it("[INV-21] when writing fails and another file now has the draft's name, leaves that file alone: no unlink, exit 2", async () => {
+    const dir = repo();
+    const draft = join(dir, LINK_DRAFT_NAME);
+    let opened = false;
+    const removed: string[] = [];
+    const handle: DraftHandle = {
+      write: async () => Promise.reject(Object.assign(new Error("disk full"), { code: "ENOSPC" })),
+      sync: async () => {},
+      stat: async () => ({ dev: 1, ino: 7 }),
+      close: async () => {},
+    };
+    const { lstat } = await import("node:fs/promises");
+    const { deps, lines } = seams(
+      { links: [proposal("INV-02", "tests/a.test.ts::a > café works")] },
+      {
+        open: async () => ((opened = true), handle),
+        lstat: async (p) => {
+          if (p === join(dir, "invariants.yaml")) return lstat(p);
+          if (p === draft && opened) return { isSymbolicLink: () => false, dev: 1, ino: 8 };
+          return Promise.reject(Object.assign(new Error("absent"), { code: "ENOENT" }));
+        },
+        unlink: async (p) => void removed.push(p),
+      },
+    );
+    const result = await link(dir, { json: false, schema }, deps);
+    expect(result).toEqual({ exitCode: 2, stdout: [] });
+    expect(removed).toEqual([]);
+    expect(lines.slice(-2)).toEqual(MESSAGES.writeFailed(draft, "ENOSPC", "replaced"));
+  });
 });
