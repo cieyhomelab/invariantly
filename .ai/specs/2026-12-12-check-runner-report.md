@@ -6,11 +6,11 @@ Extends: .ai/specs/2026-12-06-github-action-check.md
 
 Source: issue #79. Design authority: D23, D27, D32, R03, R09 (planned), Q14 (open), A08 in `.ai/specs/product-brief.md`; `BACKWARD_COMPATIBILITY.md` §2–§4 and §7; `AGENTS.md`; the merged code (`check.ts`, `index.ts`, `action/run.mjs`; INV-05 to INV-10). Related: #28 (vitest include/exclude), #29 (planted-violation self-test), #30 (changed marker-test body).
 
-**Status: design only. No source change, no contract path touched by this PR.** The owner answered Q1–Q6 on 2026-12-12, each as recommended (*Owner answer* column); phase 1 is unblocked. Q7–Q12 are non-blocking and still open; the design follows their recommendation. The implementation touches contract paths and the `--json` shape, so each implementation PR is a `contract-change` PR that a maintainer approves.
+**Status: design only. No source change, no contract path touched by this PR.** The owner answered Q1–Q6 on 2026-12-12, each as recommended, and decided Q13 the same day (*Owner answer* column); phase 1 is unblocked. Q7–Q12 are non-blocking and still open; the design follows their recommendation. The implementation touches contract paths and the `--json` shape, so each implementation PR is a `contract-change` PR that a maintainer approves.
 
 ## 📝 Owner answers (2026-12-12) and open questions
 
-The owner answered the blocking questions Q1–Q6 on 2026-12-12, each as recommended; the answer is at the start of the second column, and the design below follows it. Q7–Q12 are non-blocking and still open: the design follows the recommendation until the maintainer says otherwise.
+The owner answered the blocking questions Q1–Q6 on 2026-12-12, each as recommended, and decided Q13 the same day; the answer is at the start of the second column, and the design below follows it. Q7–Q12 are non-blocking and still open: the design follows the recommendation until the maintainer says otherwise.
 
 | # | Question | Owner answer (recommendation, if still open) | Consequence | Why it was the maintainer's call |
 |---|---|---|---|---|
@@ -26,6 +26,7 @@ The owner answered the blocking questions Q1–Q6 on 2026-12-12, each as recomme
 | Q10 | *Non-blocking.* **`.each` / `.for` titles.** vitest reports expanded names (`adds 1`), the scan knows the template (`adds %i`). | **Phase 4**, with a template matcher (see *Mapping*). Until then such a test is `unmatchable`: no evidence either way, never a failure. | A rule guarded only by `.each` tests is *not covered by a report* until phase 4. | Narrow and reversible. |
 | Q11 | *Non-blocking.* **Limits.** | 64 MiB per report file, at most 32 `--report` flags, XML nesting depth 64. Over a limit: exit `2`. | A large monorepo's vitest JSON fits; a runaway file is refused. | Numbers are a guess; easy to raise. |
 | Q12 | *Non-blocking.* **Place in the roadmap** (0.1 or Later), next to Q14 (verify step). | **0.1**, after registry links (shipped in 0.0.7). It closes the A08 gap that D23 counts against `check` ("catches promise violations that pass existing CI") without touching R09. | — | Scope sequencing is the owner's. |
+| Q13 | **A report that maps nothing.** A report has at least one entry, but no entry maps to a scanned file. Warning with exit `0`, or report error? | **Answered: owner decision 2026-12-12: exit `2`.** The error names the report, its number of entries and a hint to check `--report-root`. A report with **zero** entries stays valid and puts nothing in scope (warning `report-empty`). An *entry* is a vitest JSON `testResults` element or one of its `assertionResults`, or a JUnit `testcase`. A JUnit pytest entry without a `file` attribute maps to a scanned file only through its key matching a scanned test. | A mis-set root (a container path, a Windows path, a runner root below the registry) can no longer switch the gate off silently in CI: with a warning, every rule of that family would be *not covered by a report* and `check` would stay green. A report whose tests all lie outside the scan (another package's report; an integration job whose files are outside `testpaths`, which Q9 leaves out) is also exit `2`: it carries no usable evidence, and the user removes it or fixes the root. | It turns a case the earlier draft treated as data into a failure of the job. |
 
 ## 📝 TLDR
 
@@ -36,7 +37,7 @@ A green `invariantly check` today proves a rule has an **active linked test in t
 - **The static scan guesses what the runner will do.** The scan reads test files as text (INV-05). It models skip markers, `.skipIf(true)` and a subset of pytest configuration, but runtime conditions (`skipIf(cond)`, `runIf(process.env.CI)`, `skipif`), `ctx.skip()`, `pytest.importorskip`, conftest hooks, command-line options and vitest's `include`/`exclude` are invisible to it (`docs/format.md`, *Known limits*). Each turns a covered rule into a promise no test checks, while `check` stays green. That is the false sense of safety A08 names.
 - **Evidence, numbers only:**
   - **First pilot repository.** In the D32 link measurement (run 1), 16 of 104 proposed links pointed at tests deselected by the project's pytest `addopts` (`-m "not integration"`-style selection), and 5 of the 6 rules left uncovered had only such tests. The owner reports that CI runs those tests in another job. The static scan cannot know that, so these rules can never count as covered today, although the tests run in CI on every change.
-  - **External review finding.** A vitest `include` that leaves out the file holding an `[INV-NN]` test still gives `check` exit `0`; the test never runs. Recorded in `.ai/specs/research/sources/2026-12-06-private-training-materials-a01.md` and in issue #28.
+  - **External review finding.** An external review of 0.0.7 on 2026-12-12 found that a vitest `include` that leaves out the linked test's file still gives `check` exit `0`; the test never runs. The maintainer reproduced it on `main` the same day. Issue #28 describes the same gap. Separately, `.ai/specs/research/sources/2026-12-06-private-training-materials-a01.md` records a coverage rule declared in agent instructions while the test configuration excluded several files (a broken path pattern, a missing entry), and recommends checking that marker tests are inside vitest's collected set.
   - **Issue #28** asks for a static reading of vitest's collected set; that reading can only handle literal config arrays.
 - **Why a report, not a better scanner:** the runner already knows what it collected, skipped and ran, and writes it to a file in standard formats. Reading that file keeps INV-05 and INV-06 intact (no code run, no network, no AI) and replaces guesses with observations.
 - **Evidence limits:** one pilot repository, one external review. Nobody has measured how many rules in real repositories are linked but not executed. The pre-release run (Q5) records that number for the pilot.
@@ -50,7 +51,7 @@ A green `invariantly check` today proves a rule has an **active linked test in t
 - `--report <path>` may be given up to 32 times (Q11). Paths are resolved against the current directory, like `[file]`. No glob is expanded by invariantly. The same path given twice is read once.
 - `--report-root <dir>` (repeatable, Q2) declares where the runner's paths start when that is not the registry's directory (see *Mapping*). Given without any `--report`: exit `2`.
 - `--report` combines freely with `--json` and `--base`. Reports never affect the contract-change report (INV-09 unchanged).
-- **Order of work:** usage errors (exit `2`) → read the registry (missing: `2`) → **read and parse every report** (any report error: `2`, whatever the registry's validity) → validate the registry (invalid: `1`, report facts empty) → scan → match → result.
+- **Order of work:** usage errors (exit `2`) → read the registry (missing: `2`) → **read and parse every report** (any report error: `2`, whatever the registry's validity) → validate the registry (invalid: `1`, report facts empty) → scan → match → **a report that has at least one entry but none that maps to a scanned file: `2`** (Q13; evaluated only with a valid registry, because it needs the scan) → result.
 - **Without `--report`:** no report code path runs, no new field, warning or line appears, and stdout, stderr and exit code are identical to today's (INV-23, characterization tests in phase 1, step 1).
 
 ### Reading a report: untrusted data
@@ -78,7 +79,7 @@ A match needs a scanned test: report evidence attaches only to tests the static 
 **Path mapping** (a report path `P` to a scanned file `rel`, a pure function of strings):
 
 1. Absolute `P`: for each absolute root `A`, if `P` starts with `A/`, the rest is a candidate `rel`. Relative `P`: for each relative root `d` (including the empty one), `d/P` is a candidate `rel`.
-2. Keep the candidates that are scanned files of the entry's family. Exactly one: mapped. None: the entry is **unmatched** (counted per report; the `report-entries-unmatched` warning suggests `--report-root` when no entry of a report mapped). Several (two roots both fit): **ambiguous**, the entry is attributed to nothing and a `report-entry-ambiguous` warning names it. Attributing nothing can only lose evidence, never invent it.
+2. Keep the candidates that are scanned files of the entry's family. Exactly one: mapped. None: the entry is **unmatched** (counted per report in the `report-entries-unmatched` warning). When no entry of a report with at least one entry maps, the report is an error, exit `2` (Q13). Several (two roots both fit): **ambiguous**, the entry is attributed to nothing and a `report-entry-ambiguous` warning names it. Attributing nothing can only lose evidence, never invent it.
 
 **vitest JSON entry** (`testResults[i]`, `assertionResults[j]`): path = `testResults[i].name` mapped as above; identifier = `<rel>::` + `[...ancestorTitles, title].join(" > ")`. This is exactly the registry identifier form (`docs/format.md`, *Test identifiers*). `fullName` (titles joined by a single space) is not used, because it is ambiguous. A `testResults` element with an empty `assertionResults` (the file failed to load or collect) maps its file and contributes no executed test.
 
@@ -90,7 +91,7 @@ A match needs a scanned test: report evidence attaches only to tests the static 
   - **Parametrised tests:** the suffix from the first `[` of `name` is removed before comparing (a pytest function name cannot contain `[`). Each executed case counts as the function; **one executed case is enough**. Cases that are skipped while another runs: the function is executed.
   - **Rootdir below the registry's directory:** the key is computed from `rel` with each relative root removed from its front (with `--report-root backend`, `backend/tests/test_a.py` also gives the key `tests.test_a`; without it, only `backend.tests.test_a`). A report key that matches exactly one scanned test is mapped; one that matches several (`tests/a/b.py::test_x` and `tests/a.py::b::test_x`, both giving `tests.a.b` + `test_x`) is ambiguous (warning, no attribution).
   - **`file` attribute** (present with `junit_family=xunit1`, absent with pytest's default `xunit2`): when present it must map to the same scanned file as the key; otherwise the entry is unmatched.
-  - **`junit_prefix`** (pytest option that prefixes `classname`) is not supported; such entries are unmatched, and a report with no matched entry gives `report-matched-nothing`.
+  - **`junit_prefix`** (pytest option that prefixes `classname`) is not supported; such entries are unmatched, and a report in which no entry maps is a report error, exit `2` (Q13).
 - **Status of a `testcase`:** a `<skipped>` child → `skipped` (pytest writes xfail as skipped); a `<failure>` child → `failed`; an `<error>` child → `error` (Q3: not executed); no such child → `passed`.
 
 **vitest JSON status:** `passed` → passed; `failed` → failed; every other value (`skipped`, `pending`, `todo`, `disabled`, and any value invariantly does not know) → not run. Unknown values are not run on purpose: a future status can only cost evidence.
@@ -102,7 +103,8 @@ A match needs a scanned test: report evidence attaches only to tests the static 
 A report speaks only for the tests it could have contained. Scope is **per family** (Q7): *Python* (files the scan reads as pytest) and *JavaScript* (`*.test.*` / `*.spec.*` files).
 
 - A family is **in scope** when at least one entry of at least one report maps to a scanned file of that family (a file, not necessarily a test: a vitest file that failed to load counts). Scope is the union over all reports.
-- A report in which no entry maps gives a `report-matched-nothing` warning and puts nothing in scope. It is not an error: an empty run is a valid report.
+- A report with **zero entries** (an empty run) is valid: it puts nothing in scope and gives a `report-empty` warning.
+- A report with **at least one entry, none of which maps** to a scanned file, is a report error, exit `2` (Q13): `report.xml: 1,204 entries, none maps to a scanned test file; check --report-root (the runner's paths may start elsewhere)`. A mis-set root must not switch the gate off silently.
 - **Several reports are a union:** an executed entry in any report wins. Pass every shard's report (vitest `--shard`) and every job's report (a unit and an integration pytest job). A missing one makes its tests *absent*, which fails `check` under Q1. The docs and the Action example say so.
 - **Consequence:** passing only a pytest JUnit report never touches rules whose linked tests are all vitest tests: they are *not covered by a report*. A vitest file left out by `include` is in the JavaScript family, so it is in scope and *absent*, which is the #28 case.
 
@@ -135,7 +137,7 @@ For every rule, with `--report`:
 
 ### Exit codes (Q1)
 
-With at least one `--report`: `0` when today's conditions hold **and** no rule has executed `no`; `1` when any of today's conditions fails **or** a rule has executed `no` (`ok` is then `false` in `--json`, and the human summary's problem count includes the not-executed rules, so the count matches the exit code); `2` for usage or file errors, now including any report that is missing, unreadable, too large, of an unrecognised format or malformed. Without `--report`: unchanged.
+With at least one `--report`: `0` when today's conditions hold **and** no rule has executed `no`; `1` when any of today's conditions fails **or** a rule has executed `no` (`ok` is then `false` in `--json`, and the human summary's problem count includes the not-executed rules, so the count matches the exit code); `2` for usage or file errors, now including any report that is missing, unreadable, too large, of an unrecognised format or malformed, and a report that has at least one entry but none that maps to a scanned file (Q13). Without `--report`: unchanged.
 
 ### `--json` (Q2)
 
@@ -147,8 +149,9 @@ With at least one `--report`: `0` when today's conditions hold **and** no rule h
 - `ruleFacts[]`: one per rule in registry order: `{ "id", "path", "linked": boolean, "executed": "yes" | "no" | "unknown" | null }` (`null` when not linked). The key `verified` is reserved for R09.
 - `ok` is `false` when `notExecuted[]` is non-empty, as for `untested[]`.
 - `untested[]` keeps its meaning, with *linked* as defined above: a rule upgraded by Q4 leaves `untested`. `untested[].skipped` is computed exactly as today, with or without `--report`: deselected marker links made visible by `--report` do not add to it.
-- `warnings[].code` gains (open enum, compatible): `report-entry-ambiguous`, `report-matched-nothing`, `report-contradicts-source`, `report-test-failed`, `report-test-unmatchable`. One `report-entries-unmatched` warning per report carries the count of unmatched entries (not one per entry).
+- `warnings[].code` gains (open enum, compatible): `report-entry-ambiguous`, `report-empty` (a report with zero entries), `report-contradicts-source`, `report-test-failed`, `report-test-unmatchable`. One `report-entries-unmatched` warning per report carries the count of unmatched entries (not one per entry).
 - When the registry is invalid: `reports[]` is filled, `notExecuted[]` and `ruleFacts[]` are empty.
+- A report that has at least one entry but none that maps to a scanned file is a report error (Q13): exit `2`, and, as for every exit-`2` file error, no result document.
 
 ### Human output
 
@@ -159,7 +162,7 @@ With at least one `--report`: `0` when today's conditions hold **and** no rule h
 ### GitHub Action
 
 - **New optional inputs `reports` and `report-roots`**: newline-separated report paths relative to the workspace, and newline-separated roots; blank lines and surrounding spaces are ignored; no glob expansion. Passed only through `env:` (`INV_REPORTS: ${{ inputs.reports }}`, `INV_REPORT_ROOTS: ${{ inputs.report-roots }}`), never interpolated into a script (INV-10). `run.mjs` adds one `--report <path>` per report line and one `--report-root <dir>` per root line.
-- **Job result:** unchanged mapping (exit `1` and `2` fail the job). With reports, a rule linked but not executed fails it (Q1); a missing or malformed report is exit `2`.
+- **Job result:** unchanged mapping (exit `1` and `2` fail the job). With reports, a rule linked but not executed fails it (Q1); a missing or malformed report, or a report that has at least one entry but none that maps to a scanned file (Q13), is exit `2`, and the summary's *could not run* section shows the CLI's message with the entry count and the `report-roots` hint.
 - **Summary:** a new section *Execution (from N reports)* listing each report (`format`, `entries`, `matched`), the rules linked but not executed with their tests and states, the count of rules not covered by a report, and failed linked tests as notes. Without `reports` the summary is unchanged except for one line, `Execution not checked (no reports input).`, so a user who expects the check sees that it did not run.
 - **Example in `docs/github-action.md`:** the test job writes reports and uploads them as an artifact; the invariantly job downloads them, or runs in the same job after the tests with `if: ${{ !cancelled() }}` so failing tests do not hide the check. Every shard's and every job's report must be passed.
 
@@ -168,11 +171,19 @@ With at least one `--report`: `0` when today's conditions hold **and** no rule h
 ### Capability: check-runner-report
 
 #### ADDED Requirement: Optional runner reports
-The system SHALL accept `--report <path>` on `check` (repeatable), read only those files, detect vitest JSON or JUnit XML from the content, and exit `2` for a missing, unreadable, oversized, unrecognised or malformed report.
+The system SHALL accept `--report <path>` on `check` (repeatable), read only those files, detect vitest JSON or JUnit XML from the content, and exit `2` for a missing, unreadable, oversized, unrecognised or malformed report, and for a report that has at least one entry but none that maps to a scanned file.
 
 ##### Scenario: Malformed report
 - WHEN `check --report bad.xml` names a file with a `<!DOCTYPE`
 - THEN `check` exits `2`, names the file, and prints no result
+
+##### Scenario: Report maps nothing
+- WHEN a vitest JSON report with entries is written in a container (`/__w/repo/repo/…`) and `check --report` is run without `--report-root`
+- THEN `check` exits `2`, naming the report, its number of entries and a hint to check `--report-root`
+
+##### Scenario: Empty report
+- WHEN a report has zero entries
+- THEN it is valid, puts nothing in scope, gives a `report-empty` warning, and does not change the exit code by itself
 
 ##### Scenario: Report names a path
 - WHEN a report entry names `/etc/passwd` as its file
@@ -232,8 +243,8 @@ Takeaway: the report is a second input to the same index registry links already 
 - **Retries:** vitest JSON records the final status; JUnit retry plugins may write several `testcase` elements: any passed one wins.
 - **A file that failed to collect** (syntax error, import error): vitest lists it with no assertions, so its tests are `absent`; pytest writes an `<error>` testcase for the module, which matches no test (unmatched), and its tests are `absent`.
 - **Duplicate identifiers in the scan** (`link-ambiguous` today): entries matching them are ambiguous and attribute nothing.
-- **Windows reports** (`C:\work\repo\test\a.test.ts`): `\` → `/`; mapped only with `--report-root C:/work/repo` (or when it is the registry's directory).
-- **Report written in a container or a symlinked checkout** (`/__w/repo/repo` versus `/home/runner/work/repo/repo`): no default root fits, every entry is unmatched, `report-matched-nothing` and `report-entries-unmatched` suggest `--report-root`. Loud, never guessed.
+- **Windows reports** (`C:\work\repo\test\a.test.ts`): `\` → `/`; mapped only with `--report-root C:/work/repo` (or when it is the registry's directory); without it, no entry maps and `check` exits `2` (Q13).
+- **Report written in a container or a symlinked checkout** (`/__w/repo/repo` versus `/home/runner/work/repo/repo`): no default root fits, no entry maps, and `check` exits `2` naming the report, its entry count and the `--report-root` hint (Q13). Loud, never guessed.
 - **Registry in a subdirectory of the runner's root** (`packages/a/invariants.yaml`, vitest run from the repository root): entries under `packages/a/` map by the absolute prefix; entries from `packages/b/` are outside the registry's directory and unmatched, as they should be.
 - **Monorepo with two vitest projects, one report passed:** the other project's tests are `absent` → false red under Q1. Documented; pass every report.
 - **Playwright `*.spec.ts`** in the JavaScript family, linked to a rule, with only a vitest report: `absent`. Pass the Playwright JUnit report too, or link only unit tests.
@@ -268,8 +279,8 @@ Takeaway: the report is a second input to the same index registry links already 
 
 - **INV-07, re-worded in phase 1** (exact text proposed): "`invariantly check` reports, in one run, every rule without an active guarding test, linked by a marker or by the rule's `tests` list (a skipped, todo or deselected test does not count), every test marker that names a rule not in the registry, every `tests` entry that names no scanned test or more than one, and, when test-runner reports are given, every linked rule none of whose linked tests a report shows as executed while every one of them lies in a report's scope and can be matched."
 - **INV-07, re-worded again in phase 2** (Q4; exact text proposed): the parenthesis becomes "(a skipped, todo or deselected test does not count, except that, when test-runner reports are given, a test deselected only by the test configuration, and not skipped in its source, counts when a report shows it executed)"; the rest of the phase 1 text stays.
-- **INV-08, re-worded in phase 1** (exact text proposed): "`invariantly check` exits 0 only when the registry is valid, every rule has an active test linked by a marker or a registry link, every marker names an existing rule, every registry link names exactly one existing test, and, when test-runner reports are given, no linked rule whose linked tests all lie in a report's scope and can be matched lacks a test that a report shows as executed; 1 when any of these fails; 2 for usage or file errors, including a missing, unreadable, oversized, unrecognised or malformed report."
-- **INV-23, new** (exact text proposed): "`invariantly check` reads a test-runner report only when it is named by `--report`, opens no path named inside a report, rejects a report that is larger than 64 MiB, of an unrecognised format, malformed or declares a document type with exit 2, and without `--report` produces the same output and exit code as if report support did not exist (`--help` text excepted)."
+- **INV-08, re-worded in phase 1** (exact text proposed): "`invariantly check` exits 0 only when the registry is valid, every rule has an active test linked by a marker or a registry link, every marker names an existing rule, every registry link names exactly one existing test, and, when test-runner reports are given, no linked rule whose linked tests all lie in a report's scope and can be matched lacks a test that a report shows as executed; 1 when any of these fails; 2 for usage or file errors, including a missing, unreadable, oversized, unrecognised or malformed report, and a report with at least one entry none of which maps to a scanned test file."
+- **INV-23, new** (exact text proposed): "`invariantly check` reads a test-runner report only when it is named by `--report`, opens no path named inside a report, rejects a report that is larger than 64 MiB, of an unrecognised format, malformed, declares a document type, or has at least one entry none of which maps to a scanned test file, with exit 2, and without `--report` produces the same output and exit code as if report support did not exist (`--help` text excepted)."
 - **INV-10, re-worded** (exact text proposed): "The GitHub Action makes no AI call, reads no secret, passes its inputs to the CLI only through `env:`, and fails the job only when `check` fails (invalid registry, a rule without an active test, an unknown marker, a broken registry link, or, with the `reports` input, a linked rule not executed: exit 1) or on a setup or report error (exit 2), never because of a contract change."
 - **INV-05 and INV-06:** statements unchanged; `packages/cli/src/report.ts` joins their `components` and `contract_paths`.
 
@@ -311,10 +322,10 @@ Not a gate for implementation. Before the release that ships phase 1, and again 
 
 1. **Characterize first.** Capture golden stdout, stderr and exit codes of `check` and `check --json` for every existing check fixture (vitest, pytest, registry links, `--base`) and assert them. They must pass unchanged at the end of every phase (`[INV-08]`, `[INV-23]`).
 2. **Fixtures from real runners.** Under `packages/cli/test/fixtures/reports/`: a small synthetic project (no pilot content) with vitest and pytest tests covering pass, fail, skip, todo, `skipIf(cond)`, `ctx.skip()`, parametrised cases, a class, a nested class, a deselected integration test, and a file excluded by vitest `include`. Commit the outputs of real runs: `vitest run --reporter=json` and `--reporter=junit` (the repository's pinned vitest 5), `pytest --junitxml` with `junit_family=xunit2` and `xunit1` (pytest version recorded), a sharded vitest pair, and a run from another absolute path. A `GENERATED.md` lists commands and versions. Tests never run pytest.
-3. **`report.ts`**: stat, size limit, UTF-8, detection, JSON shape checks, XML subset parser (DOCTYPE, entities, depth), normalised entries. Unit tests per error with exit-`2` messages; a fuzz-style test of truncated and random bytes (no throw other than the typed file error). `[INV-23]` tests: oversized, DOCTYPE, unrecognised.
-4. **Mapping** in `check.ts`: path normalisation, report roots, vitest identifiers, pytest keys with relative roots, ambiguity. Table-driven tests from the fixtures, including the Windows-path and container-path reports (unmatched without `--report-root`, mapped with it) and the two false-evidence cases the review found (registry in `packages/a/` with a `packages/b/` entry; an unscanned `services/b` key equal to a scanned `services/a` key): both must attribute nothing.
+3. **`report.ts`**: stat, size limit, UTF-8, detection, JSON shape checks, XML subset parser (DOCTYPE, entities, depth), normalised entries. Unit tests per error with exit-`2` messages; a fuzz-style test of truncated and random bytes (no throw other than the typed file error). `[INV-23]` tests: oversized, DOCTYPE, unrecognised, a non-empty report that maps nothing (exit `2`, message names the report, the entry count and `--report-root`), and an empty report (valid, `report-empty`).
+4. **Mapping** in `check.ts`: path normalisation, report roots, vitest identifiers, pytest keys with relative roots, ambiguity. Table-driven tests from the fixtures, including the Windows-path and container-path reports (exit `2` without `--report-root`, Q13; mapped with it) and the two false-evidence cases the review found (registry in `packages/a/` with a `packages/b/` entry; an unscanned `services/b` key equal to a scanned `services/a` key): both must attribute nothing.
 5. **Scope, execution states, rule facts.** Tests: pytest-only report leaves vitest rules `unknown`; excluded vitest file is `absent`; runtime skip is `skipped`; one executed parameter suffices; failed is executed with a warning; `<error>` is not executed; shards union.
-6. **`index.ts`**: flag parsing (`--report` repeatable, max 32; `--report-root` repeatable, only with `--report`), order of work, human lines, summary (problem count includes not-executed rules), `--json` fields and `ok`, exit `1`. `[INV-08]` CLI tests against `dist/`: green with reports, red for not executed, `2` for each report error, byte-identical without `--report`.
+6. **`index.ts`**: flag parsing (`--report` repeatable, max 32; `--report-root` repeatable, only with `--report`), order of work, human lines, summary (problem count includes not-executed rules), `--json` fields and `ok`, exit `1`. `[INV-08]` CLI tests against `dist/`: green with reports, red for not executed, `2` for each report error (including a non-empty report that maps nothing, Q13), `0` unchanged by an empty report, byte-identical without `--report`.
 7. **Boundary test** (`[INV-05]`, `[INV-06]`, `[INV-23]`): with the existing fs-trace fixture, a report whose entries name absolute paths outside the tree, `..` paths and the registry itself causes no read beyond the registry, the scanned tests, the pytest configuration and the named reports; no network module is loaded.
 8. **Docs and rules:** `docs/commands.md`, `docs/format.md` (*Runner reports*, *Known limits* updated), `BACKWARD_COMPATIBILITY.md` §2–§4, `--help`. `invariants.yaml` (maintainer approves): INV-07 and INV-08 re-worded (phase 1 texts), INV-23 added, `report.ts` in `contract_paths` and INV-05/INV-06 components. Run `pnpm test`, `pnpm run validate`, `pnpm run check`.
 
