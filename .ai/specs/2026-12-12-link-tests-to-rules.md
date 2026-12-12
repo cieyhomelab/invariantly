@@ -7,7 +7,7 @@ Extends: .ai/specs/2026-12-06-check-pytest-markers.md
 
 Source: issue #108. Design authority: the owner decision of 2026-12-12 (D32 in `.ai/specs/product-brief.md`), D14, D27, D29, D31, R01–R03, R07, R09, N03, `BACKWARD_COMPATIBILITY.md` §1–§4, `AGENTS.md`, the merged code (`check.ts`, `base.ts`, `runner.ts`, `propose.ts`, `index.ts`; INV-05 to INV-20). Related: #79, #28, #30, #61.
 
-**Status: design only.** The owner answered Q1–Q8 on 2026-12-12 (below). Q9 stays open and is non-blocking. Under D32 implementation starts only after the measurement in *Measurement plan* passes.
+**Status: design only.** The owner answered Q1–Q8 on 2026-12-12 (below). Q9 stays open and is non-blocking. Under D32 and the owner's Q8 answer, the measurement in *Measurement plan* gates phase 2 (the `link` command) only. Phase 1 (registry links in the format and in `check` / `check --base`) may be implemented before the measurement, as its own `contract-change` PR with a maintainer's approval.
 
 ## 📝 Owner answers (2026-12-12) and open questions
 
@@ -22,7 +22,7 @@ The owner answered Q1–Q8 on 2026-12-12. Each answer is in the *Owner answer* c
 | Q5 | **Which rules `link` targets.** Only `approved` rules with no active coverage? All rules with no active coverage? Every rule, adding links to covered rules too? | **Answered: all uncovered rules**, whatever their `status` (`approved`, `proposed`, `to-confirm`), with no active marker or registry link. Covered rules are listed as skipped. No `--all` flag. (Recommended was `approved` only.) | D32 says "after the registry has been reviewed". Whether `proposed` and `to-confirm` rules count as reviewed is a product call. |
 | Q6 | **Draft file.** Is it called `invariants.links.proposed.yaml`, created at the work-tree root only when nothing exists there and never overwritten (as INV-19 does for `propose`)? | **Answered: yes to both** (that name, exclusive create; exit 0 for a valid empty result). Detail (as recommended): **Yes**, with the shape under *The draft file*. A run in which the agent succeeds but no link survives verification (or the agent, as told, returns none) writes **no file and exits `0`**, ending with `No test found for: …`. Unlike `propose`'s exit `1`, this is not treated as a failure, because the prompt asks the agent to stay silent when unsure. | The name and shape become a §4 surface. Exit `0` for an empty but valid result departs from `propose`. |
 | Q7 | **Measurement thresholds and what a failure means.** Do you confirm (a) at least 90% of proposed links are correct and (b) at least 70% of the rules linked in the baseline get at least one correct link? Which count is the denominator for (a)? What happens on a fail? | **Answered: confirmed as proposed** (thresholds, denominator, minimum size, fail path). Detail (as recommended): Confirm (a) and (b). For (a), count **links that survive the tool's verification** (what the user would see), and report the raw count too. **On a fail:** one prompt revision (`link-v2`), one re-run, then the owner decides. This mirrors D18. **Minimum size:** with fewer than 20 surviving links or fewer than 10 rules linked in the baseline, the result is reported as informative and the owner decides. Below that size one link moves precision by more than 5 points. | These are the owner's thresholds (D32). The fail path and the minimum size are new. |
-| Q8 | **One spec or two, and what the gate covers.** Registry links (format + `check`) work without `link`: a user could write links by hand. Should this be split into two specs? Does D32's measurement gate also block the registry-link part? | **Answered: one spec, two phases; the gate blocks both.** Detail (as recommended): **One spec, two phases and two implementation PRs** (registry links first, then `link`). **The gate blocks both**, which is the literal reading of D32. Phase 1 stands on its own: it is useful with hand-written links even if phase 2 is later dropped. | The two parts can ship independently (the spec-writing cohesion test). D32 only says "implementation starts only after the measurement passes". |
+| Q8 | **One spec or two, and what the gate covers.** Registry links (format + `check`) work without `link`: a user could write links by hand. Should this be split into two specs? Does D32's measurement gate also block the registry-link part? | **Answered: one spec, two phases; the measurement gate blocks phase 2 (the `link` command) only.** Phase 1 (registry links in the format and in `check` / `check --base`) may be implemented before the measurement, as its own `contract-change` PR with a maintainer's approval. (Recommended was: the gate blocks both.) Two implementation PRs: registry links first, then `link`. Phase 1 stands on its own: it is useful with hand-written links even if phase 2 is later dropped. | The two parts can ship independently (the spec-writing cohesion test). D32 only says "implementation starts only after the measurement passes". |
 | Q9 | *Non-blocking.* Tests with a non-literal title (`it.each` with `%s` or `$name`, template literals, a title in a variable). | Such a test can be linked only by its title as written in the source (the `.each` template itself). A test whose title is not a string literal cannot be linked: `check` reports `link-not-found`, and `link` drops the proposal with a warning. Matching against expanded runner names belongs to #79. | Narrow and reversible. Listed so the owner can widen it. |
 
 ## 📝 TLDR
@@ -222,7 +222,7 @@ The tool, not the prompt, enforces existence, activity and uniqueness (step 11).
 
 **Recorded where and how:** `.ai/specs/research/<date>-link-measurement.md` in this repository, plus a line on the D32 row. **Numbers only**: no rule text, no test name, no file path, no project, company or person name. The pilot is referred to as "the first pilot repository".
 
-**Limits stated up front:** one repository, which is the owner's own; the copy is not the original history, so the agent could recognise a test written for a rule even without its marker (a slightly optimistic setup); the baseline is the owner's own linking and can miss valid links (hence the owner judges non-baseline links); one run, one model; the same person judges and owns the baseline.
+**Limits stated up front:** one repository, which is the owner's own; the copy is not the original history, so the agent could recognise a test written for a rule even without its marker (a slightly optimistic setup); the baseline links were added by a coding agent and reviewed in a PR, not written by the owner by hand, so the measurement compares one agent's links with another's, with the owner judging the disagreements (links in only one of the two sets); the reviewed baseline can miss valid links or contain wrong ones; one run, one model; the owner who judges also reviewed the baseline.
 
 ## 📝 Delta
 
@@ -351,21 +351,21 @@ Takeaway: one scanner decides whether a test exists and is active, for markers, 
 - **#79 (test-runner report).** The identifier is chosen so that a runner report entry maps to it without guessing: pytest's node id (JUnit `classname` + `name`), and vitest's ` > `-joined titles (JUnit `name`; JSON `ancestorTitles` + `title`). #79 can then report *executed* for registry links exactly as for markers. #79 should reuse this identifier rather than define its own. Expanded `.each` names are #79's problem (Q9).
 - **#28 (vitest collected set).** Registry links use the same scanned set as markers, so #28 makes both stricter at once. Until #28 lands, a link to a vitest file excluded by `test.exclude` counts as coverage, the same known limit markers have today.
 - **Recommended order (a recommendation only; the owner decides):**
-  1. Run the measurement now. It needs no code and gates everything else (D32).
-  2. If it passes: phase 1, registry links in the format and in `check`/`check --base`. This is useful on its own, because a user can write links by hand.
-  3. Phase 2: the `link` command.
+  1. Run the measurement now. It needs no code and gates phase 2 only (D32, Q8).
+  2. Phase 1, registry links in the format and in `check`/`check --base`, may start before or alongside the measurement, as its own `contract-change` PR with a maintainer's approval. It is useful on its own, because a user can write links by hand.
+  3. Phase 2, the `link` command, only after the measurement passes.
   4. #28 is independent and small. It can land at any time; before or with phase 1 is best, because links inherit its exclusions.
   5. #79 after phase 1, so its spec builds on the identifier fixed here.
 
 ## 📋 Phasing
 
-- **Phase 0, measurement (no code).** Run, judge and record as above. Exit: the owner records pass or fail on the D32 row.
-- **Phase 1, registry links** (one `contract-change` PR, `risk-high`): schema + `docs/format.md` (Q1 path), `check.ts` resolution and `linkProblems`, `base.ts` reasons, `index.ts` output, BACKWARD_COMPATIBILITY.md, INV-07/08/09 rewording with tests. Works without phase 2.
-- **Phase 2, `invariantly link`** (one `contract-change` PR, `risk-high`): runner second schema, `link.ts`, `prompts/link-v1.md`, INV-21/22, README.
+- **Phase 0, measurement (no code).** Run, judge and record as above. Exit: the owner records pass or fail on the D32 row. Gates phase 2 only.
+- **Phase 1, registry links** (one `contract-change` PR, `risk-high`, maintainer approval; not gated by the measurement, may land before phase 0): schema + `docs/format.md` (Q1 path), `check.ts` resolution and `linkProblems`, `base.ts` reasons, `index.ts` output, BACKWARD_COMPATIBILITY.md, INV-07/08/09 rewording with tests. Works without phase 2.
+- **Phase 2, `invariantly link`** (one `contract-change` PR, `risk-high`; starts only after phase 0 passes): runner second schema, `link.ts`, `prompts/link-v1.md`, INV-21/22, README.
 
 ## 📋 Implementation Plan
 
-Phase 0 has no code. Phases 1 and 2 start only after phase 0 passes and Q1–Q8 are answered.
+Phase 0 has no code. Q1–Q8 are answered. Phase 1 may start before phase 0, as its own `contract-change` PR with a maintainer's approval. Phase 2 starts only after phase 0 passes.
 
 ### Phase 1: registry links
 
