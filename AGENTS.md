@@ -10,7 +10,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 | change how `check` finds tests, reads markers or reports | `packages/cli/src/check.ts` | contract path; keep INV-05..INV-08 green; read-only, never run scanned code, no network |
 | change `doctor` or how the agent CLI is found or started | `packages/cli/src/doctor.ts` | contract path; keep INV-11 green; `stat`/`access` lookup only, run only `claude --version`, never read agent credentials, never run in CI |
 | add a CLI command or flag, change exit codes or `--json` output | `packages/cli/src/index.ts` | exit codes 0/1/2 are a contract (INV-04); ask first |
-| change the registry format, add or rename a field | `schema/invariants.v0.schema.json`, `docs/format.md` | contract path; bump `version` for any change; update both files together |
+| change the registry format, add or rename a field | `schema/invariants.v0.schema.json`, `docs/format.md` | contract path; a breaking change needs a new `version`, a compatible change within v0 needs a maintainer's explicit approval recorded in `docs/format.md` (`BACKWARD_COMPATIBILITY.md` §1); update both files together |
 | add, edit or retire a rule of this repo | `invariants.yaml` | contract path; never reuse an id; link a `[INV-NN]` test |
 | add or fix a test | `packages/cli/test/` | name guarding tests `[INV-NN] …`; CLI tests run the built `dist/` |
 | change the build, packaging or published files | `packages/cli/package.json`, `packages/cli/scripts/copy-assets.mjs` | root files are the source; package copies are generated |
@@ -70,7 +70,7 @@ pnpm --filter @invariantly/cli test -t INV-04   # only the tests guarding one ru
 ## Changing the Registry Format
 
 1. Ask a maintainer first (contract path, format version).
-2. Edit `schema/invariants.v0.schema.json` and `docs/format.md` in the same change; bump `version` when the format changes.
+2. Edit `schema/invariants.v0.schema.json` and `docs/format.md` in the same change. A breaking change introduces a new `version` with its own schema file; a compatible change (such as a new optional field) may stay within v0 while the package is 0.0.x only with a maintainer's explicit approval, stated in the PR and recorded under *Changes within version 0* in `docs/format.md` (`BACKWARD_COMPATIBILITY.md` §1).
 3. Update the error messages in `describe()` in `packages/cli/src/validate.ts` when a new keyword needs a readable message.
 4. Add or adjust tests in `packages/cli/test/validate.test.ts`.
 5. Run the full Validation Commands.

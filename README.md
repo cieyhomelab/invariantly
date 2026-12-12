@@ -40,13 +40,15 @@ A test guards a rule when its name, or the name of an enclosing `describe`, carr
 
 pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.mark.invariant("INV-02")`. `check` reads the markers as text and combines them with vitest markers in one report. See [docs/format.md](docs/format.md#linking-tests-to-rules) for what is supported. To link the tests you already have, see [Linking existing tests to your rules with a coding agent](docs/linking-tests-with-an-agent.md).
 
+Instead of a marker, a rule can name its tests in `invariants.yaml`, in an optional `tests` list of `<file>::<name>` identifiers (`"test/orders.test.ts::orders > never ships unpaid"`, `"tests/test_orders.py::TestShip::test_unpaid"`). `check` counts an active linked test exactly like a marked one, and fails when an entry names no test (`link-not-found`) or several (`link-ambiguous`). A renamed or moved test breaks its link, so `check` fails until the entry is edited. The field needs a CLI released after 0.0.6; older versions reject it. See [docs/format.md](docs/format.md#test-identifiers).
+
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
 A test file the scanner cannot read, such as one with an unterminated string or unbalanced brackets, gives a `lexical-fault` warning and supplies no coverage.
 
-A passing `check` means every rule has an active marked test, not that the test would catch a violation of the rule; verifying linked tests against planted violations is planned (see [Roadmap](#roadmap)).
+A passing `check` means every rule has an active marked or linked test, not that the test would catch a violation of the rule; verifying linked tests against planted violations is planned (see [Roadmap](#roadmap)).
 
-Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test or an unknown marker, `2` usage or file error. With `--json`, stdout carries one document: `schemaVersion` (`1`), the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]`, `links[]` (`id`, `file`, `line`, `test`, `active`) and `warnings[]` (`code`, `message`, `path`, `line?`). In `--json` mode warnings go into `warnings[]` and not to stderr. `validate --json` carries `schemaVersion` too.
+Exit codes: `0` valid registry and every rule linked, `1` invalid registry, a rule without an active test, an unknown marker or a broken registry link, `2` usage or file error. With `--json`, stdout carries one document: `schemaVersion` (`1`), the `validate` fields (`file`, `ok`, `ruleCount`, `problems`) plus `testFileCount`, `untested[]` (`id`, `path`, `skipped`), `unknownMarkers[]`, `links[]` (`id`, `file`, `line`, `test`, `active`, `via` — `marker` or `registry` —, `ref`), `linkProblems[]` (`code`, `id`, `path`, `test`) and `warnings[]` (`code`, `message`, `path`, `line?`). In `--json` mode warnings go into `warnings[]` and not to stderr. `validate --json` carries `schemaVersion` too.
 
 ### Report a contract change
 
@@ -58,8 +60,10 @@ With `--base <ref>`, `check` also compares the merge base of `<ref>` and `HEAD` 
 
 - `contract-path`: a changed file matches a `contract_paths` glob (the human report names the glob);
 - `registry`: a rule was added, removed, or had its `statement` or `status` changed, or the `contract_paths` list changed;
+- `link-removed`: an entry was removed from a rule's `tests` list (or rewritten, for example after a rename);
 - `marker-removed`: a guarding test was deleted or renamed so it no longer carries the marker;
-- `skip-added`: a guarding test was newly skipped.
+- `linked-test-removed`: a test named by an unchanged `tests` entry was deleted, renamed or moved, so the link no longer resolves;
+- `skip-added`: a guarding test, marked or linked, was newly skipped.
 
 The result is advisory: it never changes the exit code. This is an interim setting while the maintainers pilot the tool: a contract change, for any of the reasons above, is reported but does not stop the check, while a rule without an active test does (exit `1`); whether a contract change should stop the check will be reviewed after the first pilot month. `--base` compares commits only, not uncommitted edits. It reads git objects directly from `.git` without running `git`, so repository git configuration cannot run commands and no object is ever fetched. An unknown ref or a missing merge base (for example in a shallow CI checkout: fetch with `fetch-depth: 0`) exits `2`, as do reftable and SHA-256 repositories, which the reader does not support yet. With `--json` the document gains `contractChange` (`changed`, `reasons[]` of `{ kind, path, ruleId? }`). `reasons[].kind` and `warnings[].code` are open sets: ignore values you do not know.
 

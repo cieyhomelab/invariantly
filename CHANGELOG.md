@@ -4,6 +4,21 @@ All notable changes to `@invariantly/cli` are recorded here.
 
 ## Unreleased
 
+**Registry links: a rule can name its tests in `invariants.yaml`.** The registry format stays `version: 0`: the new optional field was approved in place by a maintainer (`docs/format.md` → *Changes within version 0*). A registry that uses `tests` needs this release or later; 0.0.6 and earlier, and an Action pinned to them, report it as invalid (`unknown field "tests"`, exit 1). Registries without `tests` give exactly the same `check` and `check --base` results as in 0.0.6; `check --json` keeps `schemaVersion: 1` and only gains optional fields.
+
+### Added
+
+- **Optional per-rule `tests` list (registry links)** ([#110](https://github.com/invariantly-dev/invariantly/pull/110), spec `.ai/specs/2026-12-12-link-tests-to-rules.md`, phase 1; issue [#108](https://github.com/invariantly-dev/invariantly/issues/108)). Each entry is a test identifier, `<file>::<name>`: the file relative to the registry's directory with `/` separators, then the pytest node path (`TestA::test_b`) or the vitest `describe` and test titles joined by ` > `. `validate` checks only the shape (no leading `/`, no empty, `.` or `..` segment, no backslash or drive letter in the path, a non-empty name, no repeats). `check` counts an active linked test exactly like a marked one, with the same activity rules; a link to a skipped, todo or deselected test gives no coverage. A link that names no scanned test, or a `describe` or class, is `link-not-found`; one that several tests share is `link-ambiguous`; both are listed in the new `linkProblems[]` (`code`, `id`, `path`, `test`) and make `check` exit `1`. A link to a file outside the scanned set gives a `link-outside-test-set` warning and no coverage. `links[]` entries gain `via` (`marker` or `registry`) and `ref` (the identifier). A vitest test whose title is not a plain string literal, or holds an escape other than `\\`, `\'` and `\"`, cannot be linked. `check --base` reports three more advisory reasons: `link-removed` (an entry removed from a rule), `linked-test-removed` (an unchanged entry whose test no longer resolves) and `skip-added` for a registry-linked test that became inactive. A registry-linked test that moves to another file breaks its link, unlike a marked one. Rules INV-07, INV-08 and INV-09 were reworded to include registry links, with a maintainer's approval; `check.ts`, `base.ts`, the schema and `invariants.yaml` are contract paths. The GitHub Action fails the job on a link problem (exit `1`) as for any failed `check`; its summary does not list link problems yet.
+
+### Changed
+
+- `docs/format.md` and `AGENTS.md` no longer say that every format change bumps `version`: a breaking change does; a compatible change may stay within v0 while the package is 0.0.x, with a maintainer's explicit approval recorded in `docs/format.md` (`BACKWARD_COMPATIBILITY.md` §1).
+- `validate` names a repeated list entry (`tests`, `components`, `contract_paths`) as `must not repeat an entry (items i and j are the same)` instead of Ajv's default wording.
+
+### Tests
+
+- Characterization tests pin `check` and `check --base` results, human output and the existing `--json` fields for registries that link tests by markers only; they pass unchanged with registry links.
+
 ## 0.0.6 — 2026-12-12
 
 **Two fixes: `check` reads more pytest `-m` expressions, and `propose` keeps the agent's spacing.** On a repository whose pytest `addopts` has such an `-m`, `check` now counts the Python tests it used to withhold, so it can go from exit 1 to exit 0. The registry format (`version: 0`), the exit-code meanings, `check --json` (`schemaVersion: 1`) and the `analyze --json` / `propose --json` shape are unchanged. `validate`, `doctor` and `analyze` behave as in 0.0.5.

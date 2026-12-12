@@ -1,14 +1,19 @@
 import { dirname, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 import {
+  indexJsTests,
+  indexPytestTests,
   isJsTestPath,
   isJsxPath,
   isPythonTestCandidate,
   isTestDiscoveryDirectory,
+  linkFile,
   readRootPytestConfig,
   scanPytest,
   scanTests,
   selectPythonFiles,
+  TestIndex,
+  type LinkResolution,
   type PytestConfig,
 } from "./check.js";
 import { diffTrees, GitError, listTreePaths, mergeBase, openRepo, readBlob, readCommit, resolveRef, type Repo } from "./git.js";
@@ -21,7 +26,7 @@ import { validateText } from "./validate.js";
 
 /** One reason why a change is a contract change. `kind` is an open enum. */
 export interface ContractReason {
-  kind: "contract-path" | "registry" | "marker-removed" | "skip-added";
+  kind: "contract-path" | "registry" | "link-removed" | "marker-removed" | "linked-test-removed" | "skip-added";
   /** Relative to the repository root, with `/` separators. */
   path: string;
   /** Present only when the reason concerns one rule. */
@@ -45,7 +50,7 @@ export interface BaseComparison {
 /** The base ref cannot be resolved, or has no merge base with HEAD: exit 2 with a fetch hint. */
 export class BaseRefError extends Error {}
 
-const KIND_ORDER: ContractReason["kind"][] = ["contract-path", "registry", "marker-removed", "skip-added"];
+const KIND_ORDER: ContractReason["kind"][] = ["contract-path", "registry", "link-removed", "marker-removed", "linked-test-removed", "skip-added"];
 
 interface Registry {
   /** `undefined` when the file is absent; `null` when it is not valid YAML. */
@@ -111,7 +116,9 @@ export async function compareWithBase(file: string, schema: object, ref: string)
   if (headReg.valid) {
     reasons.push(...registryReasons(baseReg, headReg, regRel));
     const ids = new Set([...ruleIds(baseReg), ...ruleIds(headReg)]);
-    reasons.push(...(await markerReasons(repo, registryDir, prefix, changed, local, ids, baseTree, headTree)));
+    const config = await pytestConfig(registryDir);
+    reasons.push(...(await markerReasons(repo, config, prefix, changed, local, ids, baseTree, headTree)));
+    reasons.push(...(await linkReasons(repo, config, prefix, changed, baseReg, headReg, regRel, baseTree, headTree)));
   }
 
   const sorted = dedupe(reasons).sort(compareReasons);
@@ -141,7 +148,7 @@ function contractPaths(reg: Registry): string[] {
   return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
 }
 
-type Rule = { id: string; statement?: unknown; status?: unknown };
+type Rule = { id: string; statement?: unknown; status?: unknown; tests?: unknown };
 
 function rules(reg: Registry): Rule[] {
   const list = reg.doc?.rules;
@@ -170,9 +177,18 @@ function registryReasons(base: Registry, head: Registry, path: string): Contract
 
 type Counts = Map<string, { markers: number; active: number }>;
 
+/** The pytest configuration in the registry's directory, or undefined when it cannot be used (as for coverage). */
+async function pytestConfig(registryDir: string): Promise<PytestConfig | undefined> {
+  try {
+    return await readRootPytestConfig(registryDir);
+  } catch {
+    return undefined;
+  }
+}
+
 async function markerReasons(
   repo: Repo,
-  registryDir: string,
+  config: PytestConfig | undefined,
   prefix: string,
   changed: string[],
   local: (path: string) => string | undefined,
@@ -181,12 +197,6 @@ async function markerReasons(
   headTree: string,
 ): Promise<ContractReason[]> {
   // Which changed files are tests: today's discovery rules (as coverage applies them).
-  let config: PytestConfig | undefined;
-  try {
-    config = await readRootPytestConfig(registryDir);
-  } catch {
-    config = undefined;
-  }
   const candidates = changed.flatMap((path) => {
     const rel = local(path);
     return rel === undefined ? [] : [{ path, rel }];
@@ -275,6 +285,100 @@ async function markerReasons(
         if (a.markers - a.active > b.markers - b.active) reasons.push({ kind: "skip-added", path, ruleId: id });
       }
     }
+  }
+  return reasons;
+}
+
+/** Every (rule id, test identifier) pair of a registry's `tests` lists, keyed by id and NFC identifier. */
+function linkPairs(reg: Registry): Map<string, { id: string; ref: string }> {
+  const pairs = new Map<string, { id: string; ref: string }>();
+  for (const rule of rules(reg)) {
+    if (!Array.isArray(rule.tests)) continue;
+    for (const ref of rule.tests) {
+      if (typeof ref === "string") pairs.set(`${rule.id}\0${ref.normalize("NFC")}`, { id: rule.id, ref });
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Registry links: `link-removed` for a pair of the base registry missing at HEAD; for a pair unchanged in
+ * both, whose test file changed, `linked-test-removed` when its test resolved at the base and is not found
+ * at HEAD, and `skip-added` when it was active at the base and is inactive at HEAD. A file outside the test
+ * set or with a lexical fault on either side gives no reason, as for markers.
+ */
+async function linkReasons(
+  repo: Repo,
+  config: PytestConfig | undefined,
+  prefix: string,
+  changed: string[],
+  base: Registry,
+  head: Registry,
+  regRel: string,
+  baseTree: string,
+  headTree: string,
+): Promise<ContractReason[]> {
+  // An invalid base registry is already one `registry` reason for the whole file.
+  if (!base.valid) return [];
+  const before = linkPairs(base);
+  const after = linkPairs(head);
+  const reasons: ContractReason[] = [];
+  for (const [key, { id }] of before) {
+    if (!after.has(key)) reasons.push({ kind: "link-removed", path: regRel, ruleId: id });
+  }
+
+  const changedPaths = new Set(changed);
+  const seenCache = new Map<string, Set<string>>();
+  const seen = async (tree: string): Promise<Set<string>> => {
+    let paths = seenCache.get(tree);
+    if (!paths) {
+      paths = config && config.testpaths.length > 0 ? await listTreePaths(repo, tree, prefix, isTestDiscoveryDirectory) : new Set<string>();
+      seenCache.set(tree, paths);
+    }
+    return paths;
+  };
+  type Outcome = LinkResolution | { kind: "excluded" } | { kind: "fault" };
+  const indexes = new Map<string, TestIndex | "excluded" | "fault">();
+  const resolveAt = async (tree: string, rel: string, ref: string): Promise<Outcome> => {
+    const cacheKey = `${tree}\0${rel}`;
+    let index = indexes.get(cacheKey);
+    if (index === undefined) {
+      index = await indexFile(tree, rel);
+      indexes.set(cacheKey, index);
+    }
+    if (index === "excluded" || index === "fault") return { kind: index };
+    return index.resolve(ref);
+  };
+  const indexFile = async (tree: string, rel: string): Promise<TestIndex | "excluded" | "fault"> => {
+    const js = isJsTestPath(rel);
+    const python = !js && config !== undefined && isPythonTestCandidate(rel) &&
+      selectPythonFiles({ py: [rel], seen: await seen(tree) }, config).length > 0;
+    if (!js && !python) return "excluded";
+    const index = new TestIndex();
+    const text = (await readBlob(repo, tree, prefix === "" ? rel : `${prefix}/${rel}`))?.toString("utf8");
+    if (text === undefined) return index;
+    if (js) {
+      const scan = scanTests(text, { jsx: isJsxPath(rel) });
+      if (scan.fault) return "fault";
+      indexJsTests(index, rel, scan.tests);
+    } else {
+      const scan = scanPytest(text);
+      if (scan.fault) return "fault";
+      indexPytestTests(index, rel, scan.tests, config!.deselect);
+    }
+    return index;
+  };
+
+  for (const [key, { id, ref }] of after) {
+    if (!before.has(key)) continue;
+    const rel = linkFile(ref);
+    const path = prefix === "" ? rel : `${prefix}/${rel}`;
+    if (!changedPaths.has(path)) continue;
+    const was = await resolveAt(baseTree, rel, ref);
+    const now = await resolveAt(headTree, rel, ref);
+    if (was.kind !== "resolved") continue;
+    if (now.kind === "none" || now.kind === "suite") reasons.push({ kind: "linked-test-removed", path, ruleId: id });
+    else if (now.kind === "resolved" && was.test.active && !now.test.active) reasons.push({ kind: "skip-added", path, ruleId: id });
   }
   return reasons;
 }

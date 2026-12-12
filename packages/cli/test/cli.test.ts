@@ -86,6 +86,60 @@ describe("invariantly CLI", () => {
       expect(r.stderr).toContain("INV-02  no active test (1 skipped or todo)");
     });
 
+    describe("registry links", () => {
+      const withTests = (...tests: string[]) => `${valid}    tests:\n${tests.map((t) => `      - ${JSON.stringify(t)}\n`).join("")}`;
+      const source = `describe("orders", () => {\n  it("ship after payment", () => {});\n  it("twice", () => {});\n  it("twice", () => {});\n});\n`;
+
+      it("[INV-08] exits 0 when a rule's only active test is linked in the registry, and reports via and ref in --json", () => {
+        const file = repo(withTests("a.test.ts::orders > ship after payment"), source);
+        const human = run("check", file);
+        expect(human.status).toBe(0);
+        expect(human.stdout).toContain("1 rule(s), each with an active test (1 test file(s))");
+        const json = run("check", file, "--json");
+        expect(json.status).toBe(0);
+        const doc = JSON.parse(json.stdout);
+        expect(doc).toMatchObject({ ok: true, untested: [], linkProblems: [] });
+        expect(doc.links).toEqual([
+          { id: "INV-01", file: "a.test.ts", line: 2, test: "ship after payment", active: true, via: "registry", ref: "a.test.ts::orders > ship after payment" },
+        ]);
+        expect(Object.keys(doc)).toEqual(["schemaVersion", "file", "ok", "ruleCount", "problems", "testFileCount", "untested", "unknownMarkers", "links", "linkProblems", "warnings"]);
+      }, 30_000);
+
+      it("[INV-08] exits 1 for a linked test that is not found or ambiguous, even when the rule is covered", () => {
+        const file = repo(withTests("a.test.ts::orders > ship after payment", "a.test.ts::orders > shipped", "a.test.ts::orders > twice", "a.test.ts::orders"), source);
+        const human = run("check", file);
+        expect(human.status).toBe(1);
+        expect(human.stdout).toBe("");
+        expect(human.stderr.split("\n")).toEqual([
+          `✖ ${file}: 3 problem(s) (1 test file(s))`,
+          "  INV-01  linked test not found: a.test.ts::orders > shipped  [/rules/0/tests/1]",
+          "  INV-01  linked test is ambiguous (matches 2 tests): a.test.ts::orders > twice  [/rules/0/tests/2]",
+          "  INV-01  linked test not found (names a suite, not a test): a.test.ts::orders  [/rules/0/tests/3]",
+          "",
+        ]);
+        const json = run("check", file, "--json");
+        expect(json.status).toBe(1);
+        const doc = JSON.parse(json.stdout);
+        expect(doc.untested).toEqual([]);
+        expect(doc.linkProblems).toEqual([
+          { code: "link-not-found", id: "INV-01", path: "/rules/0/tests/1", test: "a.test.ts::orders > shipped" },
+          { code: "link-ambiguous", id: "INV-01", path: "/rules/0/tests/2", test: "a.test.ts::orders > twice" },
+          { code: "link-not-found", id: "INV-01", path: "/rules/0/tests/3", test: "a.test.ts::orders" },
+        ]);
+        expect(doc).not.toHaveProperty("linkNotes");
+      }, 30_000);
+
+      it("[INV-08] a link outside the test set warns and exits 1 only because the rule it leaves is untested", () => {
+        const outside = run("check", repo(withTests("src/orders.ts::x"), source));
+        expect(outside.status).toBe(1);
+        expect(outside.stderr).toContain("⚠ INV-01: linked test src/orders.ts::x is not in the test set");
+        expect(outside.stderr).toContain("INV-01  no active test");
+        const covered = run("check", repo(withTests("src/orders.ts::x"), `${source}it("[INV-01] marked", () => {});\n`), "--json");
+        expect(covered.status).toBe(0);
+        expect(JSON.parse(covered.stdout).warnings.map((w: { code: string }) => w.code)).toEqual(["link-outside-test-set"]);
+      }, 30_000);
+    });
+
     it("[INV-08] exits 1 for an invalid registry and reports the validate problems", () => {
       const r = run("check", repo(`${valid}  - id: INV-01\n    statement: x\n    source: y\n    rationale: z\n`, ""));
       expect(r.status).toBe(1);
