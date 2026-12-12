@@ -1781,3 +1781,24 @@ describe("check with registry links", () => {
     expect(result).toMatchObject({ ok: false, linkProblems: [], links: [], untested: [] });
   });
 });
+
+describe("check with registry links: escaped titles", () => {
+  it("[INV-07] a vitest title holding an escape other than \\\\, \\' or \\\" cannot be linked; markers in it still count", async () => {
+    const root = mkdtempSync(join(tmpdir(), "invariantly-escapes-"));
+    const tests = ["a.test.ts::cafu00e9 x", "a.test.ts::café x", "a.test.ts::line n", "a.test.ts::it's \"quoted\" \\ ok"];
+    writeFileSync(
+      join(root, "invariants.yaml"),
+      `version: 0\nrules:\n  - id: INV-01\n    statement: S.\n    source: s\n    rationale: r\n    tests:\n${tests.map((t) => `      - ${JSON.stringify(t)}\n`).join("")}`,
+    );
+    writeFileSync(
+      join(root, "a.test.ts"),
+      [`it("caf\\u00e9 x", () => {});`, `it("line\\n", () => {});`, `it('it\\'s "quoted" \\\\ ok', () => {});`, `describe("s\\t[INV-01]", () => { it("inner", () => {}); });`, ``].join("\n"),
+    );
+    const result = await checkFile(join(root, "invariants.yaml"), schema);
+    expect(result.linkProblems.map((p) => p.test)).toEqual(tests.slice(0, 3));
+    expect(result.links.map((l) => `${l.via}:${l.test}:${l.ref ?? "-"}`)).toEqual([
+      "marker:inner:-",
+      `registry:it's "quoted" \\ ok:a.test.ts::it's "quoted" \\ ok`,
+    ]);
+  });
+});

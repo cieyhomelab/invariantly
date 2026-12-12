@@ -71,7 +71,7 @@ describe("validate", () => {
     const withTests = (...entries: string[]) =>
       registry(rule("INV-01", `\n    tests:${entries.map((e) => `\n      - ${JSON.stringify(e)}`).join("")}`));
     const problems = (...entries: string[]) => validateText(withTests(...entries), schema).problems;
-    const shape = "must be <file>::<test name>, with the file relative to the registry's directory using / (no leading / or ./, no .. segment, no backslash or drive letter)";
+    const shape = "must be <file>::<test name>, with the file relative to the registry's directory using / (no leading /, no empty, . or .. segment, no backslash or drive letter)";
 
     it("accepts vitest and pytest identifiers, titles with ' > ', '::' or a backslash in the name", () => {
       expect(
@@ -106,6 +106,9 @@ describe("validate", () => {
       ["a final .. segment", "test/..::t"],
       ["a backslash in the path", "test\\a.test.ts::t"],
       ["a drive letter", "C:/repo/a.test.ts::t"],
+      ["a . segment inside", "test/./a.test.ts::t"],
+      ["an empty segment", "test//a.test.ts::t"],
+      ["a trailing /", "test/::t"],
     ])("rejects a path with %s", (_label, entry) => {
       expect(problems(entry)).toEqual([{ path: "/rules/0/tests/0", message: shape }]);
     });

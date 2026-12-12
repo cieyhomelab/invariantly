@@ -75,7 +75,7 @@ function describe(error: ErrorObject): Problem {
       if (/^\/rules\/\d+\/tests\/\d+$/.test(path)) {
         return {
           path,
-          message: "must be <file>::<test name>, with the file relative to the registry's directory using / (no leading / or ./, no .. segment, no backslash or drive letter)",
+          message: "must be <file>::<test name>, with the file relative to the registry's directory using / (no leading /, no empty, . or .. segment, no backslash or drive letter)",
         };
       }
       return { path, message: "must look like INV-01" };

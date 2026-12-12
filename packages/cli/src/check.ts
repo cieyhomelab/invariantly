@@ -89,7 +89,8 @@ export interface FoundTest {
   markers: string[];
   /**
    * Titles of the enclosing suites and of this call, outermost first, when each is a plain `'…'` or `"…"`
-   * string literal (vitest only); undefined otherwise, and such a test cannot be named by a registry link.
+   * string literal with no escape other than `\\`, `\'` and `\"` (vitest only); undefined otherwise, and such a
+   * test cannot be named by a registry link.
    */
   titles?: string[];
 }
@@ -440,7 +441,10 @@ function matchesPrefix(prefix: string[], parts: string[]): boolean {
 // source as text — it never evaluates it — and finds `describe`/`it`/`test`
 // calls whose first argument is a string literal.
 
-/** `quoted` marks a `'…'` or `"…"` string literal (not a template, regex or JSX placeholder). */
+/**
+ * `quoted` marks a `'…'` or `"…"` string literal (not a template, regex or JSX placeholder) whose value is
+ * exact: it holds no escape other than `\\`, `\'` and `\"` (escapes such as `\n` or `\u00e9` are not decoded).
+ */
 type Token = { type: "id" | "str" | "punct"; value: string; line: number; quoted?: true };
 
 const SUITES = new Set(["describe", "suite", "fdescribe"]);
@@ -852,6 +856,8 @@ function tokenize(src: string, jsx = false): { tokens: Token[]; fault?: LexicalF
       i++;
       while (i < n && src[i] !== c && src[i] !== "\n") {
         if (src[i] === "\\") {
+          // The value keeps only the escaped character, so it is exact only for \\, \' and \".
+          if (src[i + 1] !== "\\" && src[i + 1] !== "'" && src[i + 1] !== '"') delete tok.quoted;
           // A backslash before a line break (LF or CRLF) continues the string on the next line.
           const skip = src[i + 1] === "\r" && src[i + 2] === "\n" ? 3 : 2;
           tok.value += src[i + 1] ?? "";
