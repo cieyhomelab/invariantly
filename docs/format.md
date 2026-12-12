@@ -29,7 +29,7 @@ Version 0 is a draft and may change before 1.0. A breaking change (removing or r
 
 | Change | Approved in place | Registries before the change | Older CLIs |
 |---|---|---|---|
-| New optional rule field `tests` (registry links, see [Test identifiers](#test-identifiers)) | yes, by a maintainer, in the pull request that added it (2026-12) | stay valid and mean the same | `@invariantly/cli` 0.0.6 and earlier, and a GitHub Action pinned to them, report a registry that uses `tests` as invalid (`unknown field "tests"`, exit `1`). Use a CLI and Action released after 0.0.6. |
+| New optional rule field `tests` (registry links, see [Test identifiers](#test-identifiers)) | yes, by a maintainer, in [#110](https://github.com/invariantly-dev/invariantly/pull/110) (2026-12) | stay valid and mean the same | `@invariantly/cli` 0.0.6 and earlier, and a GitHub Action pinned to them, report a registry that uses `tests` as invalid (`unknown field "tests"`, exit `1`). Use a CLI and Action released after 0.0.6. |
 
 ## Linking tests to rules
 
