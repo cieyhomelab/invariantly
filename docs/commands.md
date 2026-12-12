@@ -130,7 +130,29 @@ Exit codes (rule INV-20): `0` a draft with at least one rule was written; `1` th
 invariantly link [dir] [--json]
 ```
 
-`link` asks the `claude` CLI you installed and signed in to, read-only, which of your existing tests guard the rules that have no active test yet, and writes the links it proposes, each with a one-sentence reason, to a draft, `invariants.links.proposed.yaml`, at the root of the git work tree that contains `[dir]` (default: the current directory). That file is the only one it ever creates. It never changes `invariants.yaml`, never edits, runs or adds a test, and never opens a path named in the agent's output (rule INV-21). You review the draft and copy the links you accept into each rule's `tests:` list yourself (see [docs/format.md](format.md) for registry links).
+`link` asks the `claude` CLI you installed and signed in to, read-only, which of your existing tests guard the rules that have no active test yet, and writes the links it proposes, each with a one-sentence reason, to a draft, `invariants.links.proposed.yaml`, at the root of the git work tree that contains `[dir]` (default: the current directory). That file is the only one it ever creates. It never changes `invariants.yaml`, never edits, runs or adds a test, and never opens a path named in the agent's output (rule INV-21). You review the draft and copy the links you accept into each rule's `tests:` list yourself (see [docs/format.md](format.md#test-identifiers) for registry links).
+
+**Copying a link.** The draft lists each proposal as `test` plus `reason`. Copy only the value of `test`, as a string, into the rule's `tests:` list; the reason is for your review and does not go into `invariants.yaml`. A draft entry:
+
+```yaml
+links:
+  - id: INV-02
+    tests:
+      - test: "test/orders.test.ts::refuses to ship an unpaid order"
+        reason: Asserts that ship() throws "unpaid" for an order with paid false.
+```
+
+becomes, in `invariants.yaml`:
+
+```yaml
+  - id: INV-02
+    statement: An order is never shipped before it is paid.
+    # source, rationale, status unchanged
+    tests:
+      - "test/orders.test.ts::refuses to ship an unpaid order"
+```
+
+`link` exits `0` also when it has nothing to propose (every rule covered, or no link survived its checks), so run `invariantly check` afterwards to see whether every rule now has an active test.
 
 **A wrong link is worse than no link.** A link makes `invariantly check` count the rule as guarded. invariantly checks that each proposed test exists, is unique and is active; it does not check that the test fails when the rule is broken. Keep a link only if you agree with its reason.
 
