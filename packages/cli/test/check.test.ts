@@ -1449,3 +1449,105 @@ describe("check is read-only and offline", () => {
   });
 });
 
+
+// Characterization (spec 2026-12-12-link-tests-to-rules, phase 1, step 1): today's result for a
+// registry that links tests by markers only. Registry links must leave every field pinned here
+// unchanged; the new optional fields of `links[]` (`via`, `ref`) are projected away on purpose.
+describe("check with markers only: characterization", () => {
+  const files = {
+    "pytest.ini": `[pytest]\naddopts = -m "not slow"\n`,
+    "test/a.test.ts": [
+      `describe("orders [INV-01]", () => {`,
+      `  it("ships after payment", () => {});`,
+      `  describe("refunds", () => {`,
+      `    it.skip("[INV-02] refunds skipped", () => {});`,
+      `  });`,
+      `});`,
+      `it("[INV-09] names no rule", () => {});`,
+      ``,
+    ].join("\n"),
+    "test/broken.test.ts": "it(\"[INV-05] a\", () => {});\nconst t = `never closed;\n",
+    "tests/test_b.py": [
+      `import pytest`,
+      ``,
+      `@pytest.mark.invariant("INV-03")`,
+      `def test_paid():`,
+      `    pass`,
+      ``,
+      `class TestC:`,
+      `    @pytest.mark.slow`,
+      `    @pytest.mark.invariant("INV-04")`,
+      `    def test_slow(self):`,
+      `        pass`,
+      ``,
+    ].join("\n"),
+  };
+  const ids = ["INV-01", "INV-02", "INV-03", "INV-04", "INV-05"];
+  const pinned = (links: { id: string; file: string; line: number; test: string; active: boolean }[]) =>
+    links.map(({ id, file, line, test, active }) => ({ id, file, line, test, active }));
+
+  it("[INV-07] pins untested rules, unknown markers, links and warnings for a marker-only registry", async () => {
+    const result = await checkFile(repo(ids, files), schema);
+    expect(result.ok).toBe(false);
+    expect(result.ruleCount).toBe(5);
+    expect(result.problems).toEqual([]);
+    expect(result.testFileCount).toBe(3);
+    expect(result.untested).toEqual([
+      { id: "INV-02", path: "/rules/1", skipped: 1 },
+      { id: "INV-04", path: "/rules/3", skipped: 0 },
+      { id: "INV-05", path: "/rules/4", skipped: 0 },
+    ]);
+    expect(result.unknownMarkers).toEqual([{ id: "INV-09", file: "test/a.test.ts", line: 7, test: "[INV-09] names no rule", active: true }]);
+    expect(pinned(result.links)).toEqual([
+      { id: "INV-01", file: "test/a.test.ts", line: 2, test: "ships after payment", active: true },
+      { id: "INV-01", file: "test/a.test.ts", line: 4, test: "[INV-02] refunds skipped", active: false },
+      { id: "INV-02", file: "test/a.test.ts", line: 4, test: "[INV-02] refunds skipped", active: false },
+      { id: "INV-03", file: "tests/test_b.py", line: 4, test: "test_paid", active: true },
+    ]);
+    expect(result.warnings).toEqual([
+      {
+        code: "lexical-fault",
+        message: "test/broken.test.ts:2:11: unterminated template literal; this file supplies no coverage",
+        path: "test/broken.test.ts",
+        line: 2,
+      },
+    ]);
+  });
+
+  it("[INV-08] pins the exit code, the human report and the --json fields of a marker-only registry", () => {
+    const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+    const file = repo(ids, files);
+    const human = spawnSync(process.execPath, [bin, "check", file], { encoding: "utf8" });
+    expect(human.status).toBe(1);
+    expect(human.stdout).toBe("");
+    expect(human.stderr.split("\n")).toEqual([
+      "⚠ test/broken.test.ts:2:11: unterminated template literal; this file supplies no coverage",
+      `✖ ${file}: 4 problem(s) (3 test file(s))`,
+      "  INV-02  no active test (1 skipped or todo)",
+      "  INV-04  no active test",
+      "  INV-05  no active test",
+      `  test/a.test.ts:7  marker [INV-09] names no rule in the registry: "[INV-09] names no rule"`,
+      "",
+    ]);
+    const json = spawnSync(process.execPath, [bin, "check", file, "--json"], { encoding: "utf8" });
+    expect(json.status).toBe(1);
+    expect(json.stderr).toBe("");
+    const doc = JSON.parse(json.stdout);
+    expect(Object.keys(doc)[0]).toBe("schemaVersion");
+    expect(Object.keys(doc).at(-1)).toBe("warnings");
+    expect(doc).toMatchObject({ schemaVersion: 1, file, ok: false, ruleCount: 5, problems: [], testFileCount: 3 });
+    expect(doc.untested.map((r: { id: string }) => r.id)).toEqual(["INV-02", "INV-04", "INV-05"]);
+    expect(pinned(doc.links)).toEqual([
+      { id: "INV-01", file: "test/a.test.ts", line: 2, test: "ships after payment", active: true },
+      { id: "INV-01", file: "test/a.test.ts", line: 4, test: "[INV-02] refunds skipped", active: false },
+      { id: "INV-02", file: "test/a.test.ts", line: 4, test: "[INV-02] refunds skipped", active: false },
+      { id: "INV-03", file: "tests/test_b.py", line: 4, test: "test_paid", active: true },
+    ]);
+    expect(doc.warnings.map((w: { code: string }) => w.code)).toEqual(["lexical-fault"]);
+
+    const passing = repo(["INV-01"], { "test/a.test.ts": `it("[INV-01] holds", () => {});\n` });
+    const ok = spawnSync(process.execPath, [bin, "check", passing], { encoding: "utf8" });
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toBe(`✔ ${passing}: 1 rule(s), each with an active test (1 test file(s))\n`);
+  }, 30_000);
+});

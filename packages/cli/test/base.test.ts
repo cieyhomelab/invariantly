@@ -364,3 +364,55 @@ describe("check --base on the CLI", () => {
     expect(hashAll(root)).toEqual(before);
   });
 });
+
+// Characterization (spec 2026-12-12-link-tests-to-rules, phase 1, step 1): today's reasons for a
+// registry that links tests by markers only. Registry links must leave every reason pinned here unchanged.
+describe("check --base with markers only: characterization", () => {
+  const base: Files = {
+    "invariants.yaml": registry([{ id: "INV-01" }, { id: "INV-02" }, { id: "INV-03" }, { id: "INV-04" }]),
+    "test/a.test.ts": `it("[INV-01] a", () => {});\nit("[INV-02] b", () => {});\n`,
+    "test/c.test.ts": `it("[INV-03] c", () => {});\n`,
+    "test/d.test.ts": `it("[INV-04] d", () => {});\n`,
+    "src/core/x.ts": "1",
+  };
+  const change: Files = {
+    "invariants.yaml": registry([{ id: "INV-01", statement: "Changed." }, { id: "INV-02" }, { id: "INV-03" }, { id: "INV-04" }]),
+    "test/a.test.ts": `it.skip("[INV-01] a", () => {});\n`,
+    "test/c.test.ts": null,
+    "test/moved.test.ts": `it("[INV-03] c", () => {});\n`,
+    "test/d.test.ts": `it("d without marker", () => {});\n`,
+    "src/core/x.ts": "2",
+  };
+  const expected: ContractReason[] = [
+    { kind: "contract-path", path: "invariants.yaml" },
+    { kind: "contract-path", path: "src/core/x.ts" },
+    { kind: "registry", path: "invariants.yaml", ruleId: "INV-01" },
+    { kind: "marker-removed", path: "test/a.test.ts", ruleId: "INV-02" },
+    { kind: "marker-removed", path: "test/d.test.ts", ruleId: "INV-04" },
+    { kind: "skip-added", path: "test/a.test.ts", ruleId: "INV-01" },
+  ];
+
+  it("[INV-09] pins every reason kind, in order, and reports nothing for a moved test", async () => {
+    expect(await reasons(change, base)).toEqual(expected);
+  });
+
+  it("[INV-09] pins the human and --json report of a marker-only change", () => {
+    const root = fixture(base, change);
+    const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: "utf8" });
+    const human = run("check", "invariants.yaml", "--base", "main");
+    expect(human.status).toBe(1);
+    expect(human.stdout.split("\n")).toEqual([
+      "⚑ contract-change since main: 6 reason(s)",
+      "  contract-path   invariants.yaml  matches invariants.yaml",
+      "  contract-path   src/core/x.ts  matches src/core/**",
+      "  registry        invariants.yaml  INV-01",
+      "  marker-removed  test/a.test.ts  INV-02",
+      "  marker-removed  test/d.test.ts  INV-04",
+      "  skip-added      test/a.test.ts  INV-01",
+      "",
+    ]);
+    const doc = JSON.parse(run("check", "invariants.yaml", "--base", "main", "--json").stdout);
+    expect(doc.contractChange).toEqual({ changed: true, reasons: expected });
+    expect(Object.keys(doc).slice(-2)).toEqual(["contractChange", "warnings"]);
+  }, 30_000);
+});
