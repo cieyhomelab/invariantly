@@ -8,6 +8,7 @@ All notable changes to `@invariantly/cli` are recorded here.
 
 - README shortened to a landing page; the command reference moved to `docs/commands.md`, the agent runner to `docs/agent-runner.md`, the GitHub Action to `docs/github-action.md`, and the full registry example to `docs/format.md`. No behaviour change.
 - README "How it looks" shows a registry link (`tests:` list) as the primary way to link a test, with markers as the alternative (D32). No behaviour change.
+- README wording matches today's behaviour: a change to which promises the app makes is reported on the pull request for review; the GitHub Action downloads `@invariantly/cli` from npm at run time; a green `check` is a static scan. README gains a self-contained vitest example and a "Try it without AI" walk-through; README and `docs/commands.md` explain how to copy a `link` proposal into `tests:`; `docs/format.md` says `status` does not change the result of `check`. No behaviour change.
 
 ## 0.0.7 — 2026-12-12
 
