@@ -40,7 +40,7 @@ A test guards a rule when its name, or the name of an enclosing `describe`, carr
 
 pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.mark.invariant("INV-02")`. `check` reads the markers as text and combines them with vitest markers in one report. See [docs/format.md](docs/format.md#linking-tests-to-rules) for what is supported. To link the tests you already have, see [Linking existing tests to your rules with a coding agent](docs/linking-tests-with-an-agent.md).
 
-Instead of a marker, a rule can name its tests in `invariants.yaml`, in an optional `tests` list of `<file>::<name>` identifiers (`"test/orders.test.ts::orders > never ships unpaid"`, `"tests/test_orders.py::TestShip::test_unpaid"`). `check` counts an active linked test exactly like a marked one, and fails when an entry names no test (`link-not-found`) or several (`link-ambiguous`). A renamed or moved test breaks its link, so `check` fails until the entry is edited. The field needs a CLI released after 0.0.6; older versions reject it. See [docs/format.md](docs/format.md#test-identifiers).
+Instead of a marker, a rule can name its tests in `invariants.yaml`, in an optional `tests` list of `<file>::<name>` identifiers (`"test/orders.test.ts::orders > never ships unpaid"`, `"tests/test_orders.py::TestShip::test_unpaid"`). `check` counts an active linked test exactly like a marked one, and fails when an entry names no test (`link-not-found`) or several (`link-ambiguous`). A renamed or moved test breaks its link, so `check` fails until the entry is edited. The field is supported since 0.0.7; older versions reject it. See [docs/format.md](docs/format.md#test-identifiers).
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
@@ -133,7 +133,7 @@ Exit codes (rule INV-20): `0` a draft with at least one rule was written; `1` th
 
 ### Propose test links for uncovered rules: `link`
 
-> **Not in a release yet.** `link` is on `main` and ships in the next release after 0.0.6.
+> **Since `@invariantly/cli@0.0.7`.** Earlier versions do not have `link`.
 
 ```bash
 invariantly link [dir] [--json]
@@ -155,7 +155,7 @@ Exit codes (rule INV-22): `0` a draft with at least one link was written, the ag
 
 ### How agent commands run `claude`
 
-> `analyze` and `propose` (since 0.0.5) and `link` (not in a release yet) use this runner.
+> `analyze` and `propose` (since 0.0.5) and `link` (since 0.0.7) use this runner.
 
 Agent commands run the `claude` CLI you installed and signed in to yourself. invariantly does not sign it in, does not choose how it authenticates and never reads its credentials. You are responsible for staying within your own agreement with the provider when your CLI runs through invariantly. invariantly passes your environment to the CLI unchanged, so if `ANTHROPIC_API_KEY` is set in your shell, your CLI may use that key and bill API usage to it.
 
