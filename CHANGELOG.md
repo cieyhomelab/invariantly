@@ -7,6 +7,7 @@ All notable changes to `@invariantly/cli` are recorded here.
 ### Changed
 
 - README shortened to a landing page; the command reference moved to `docs/commands.md`, the agent runner to `docs/agent-runner.md`, the GitHub Action to `docs/github-action.md`, and the full registry example to `docs/format.md`. No behaviour change.
+- README "How it looks" shows a registry link (`tests:` list) as the primary way to link a test, with markers as the alternative (D32). No behaviour change.
 
 ## 0.0.7 — 2026-12-12
 
