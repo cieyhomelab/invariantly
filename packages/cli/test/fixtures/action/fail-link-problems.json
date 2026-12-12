@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "file": "invariants.yaml",
+  "ok": false,
+  "ruleCount": 2,
+  "problems": [],
+  "testFileCount": 2,
+  "untested": [],
+  "unknownMarkers": [],
+  "links": [
+    {
+      "id": "INV-01",
+      "file": "test/a.test.ts",
+      "line": 1,
+      "test": "[INV-01] a",
+      "active": true,
+      "via": "marker",
+      "ref": "test/a.test.ts::[INV-01] a"
+    },
+    {
+      "id": "INV-02",
+      "file": "test/a.test.ts",
+      "line": 2,
+      "test": "b",
+      "active": true,
+      "via": "registry",
+      "ref": "test/a.test.ts::b"
+    }
+  ],
+  "linkProblems": [
+    {
+      "code": "link-not-found",
+      "id": "INV-01",
+      "path": "/rules/0/tests/0",
+      "test": "test/a.test.ts::gone"
+    },
+    {
+      "code": "link-ambiguous",
+      "id": "INV-02",
+      "path": "/rules/1/tests/1",
+      "test": "test/a.test.ts::twice"
+    }
+  ],
+  "contractChange": {
+    "changed": true,
+    "reasons": [
+      {
+        "kind": "link-removed",
+        "path": "invariants.yaml",
+        "ruleId": "INV-01"
+      },
+      {
+        "kind": "linked-test-removed",
+        "path": "test/a.test.ts",
+        "ruleId": "INV-02"
+      }
+    ]
+  },
+  "warnings": [
+    {
+      "code": "link-outside-test-set",
+      "message": "INV-02: linked test e2e/flow.spec.ts::login is not in the test set (not a test file, or excluded by discovery or the pytest configuration); it supplies no coverage",
+      "path": "e2e/flow.spec.ts"
+    }
+  ]
+}

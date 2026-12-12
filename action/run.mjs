@@ -48,7 +48,9 @@ export function render({ stdout, stderr, exit, base, version }) {
     lines.push("## ✅ invariantly check: every rule has an active test", "", rules);
     log.push(`✅ every rule has an active test (${report.ruleCount} rule(s) in ${report.file})`);
   } else {
-    const count = report.problems.length + report.untested.length + report.unknownMarkers.length;
+    // linkProblems is optional: CLIs before registry links do not emit it.
+    const linkProblems = report.linkProblems ?? [];
+    const count = report.problems.length + report.untested.length + report.unknownMarkers.length + linkProblems.length;
     lines.push(`## ❌ invariantly check: ${count} problem(s)`, "", rules);
     log.push(`❌ ${report.file}: ${count} problem(s)`);
     if (report.problems.length > 0) {
@@ -71,6 +73,13 @@ export function render({ stdout, stderr, exit, base, version }) {
       for (const m of report.unknownMarkers) {
         lines.push(`- ${code(`${m.file}:${m.line}`)} ${code(`[${m.id}]`)}`);
         log.push(`  ${oneLine(`${m.file}:${m.line}`)}  [${oneLine(m.id)}] names no rule`);
+      }
+    }
+    if (linkProblems.length > 0) {
+      lines.push("", "### Broken registry links", "");
+      for (const p of linkProblems) {
+        lines.push(`- ${code(p.id)} ${code(p.code)} ${code(p.test)} ${code(p.path)}`);
+        log.push(`  ${oneLine(p.id)}  ${oneLine(p.code)}  ${oneLine(p.test)}  [${oneLine(p.path)}]`);
       }
     }
   }
@@ -142,6 +151,14 @@ export function invalidReport(report, exit, withBase) {
     if (!Array.isArray(report[name])) return `${name} is not an array`;
     const index = report[name].findIndex((entry) => !valid(entry));
     if (index >= 0) return `${name}[${index}] is malformed`;
+  }
+  // Optional (absent from CLIs before registry links), but when present it must be well formed.
+  if (report.linkProblems !== undefined) {
+    if (!Array.isArray(report.linkProblems)) return "linkProblems is not an array";
+    const index = report.linkProblems.findIndex(
+      (p) => !isObject(p) || typeof p.code !== "string" || typeof p.id !== "string" || typeof p.path !== "string" || typeof p.test !== "string",
+    );
+    if (index >= 0) return `linkProblems[${index}] is malformed`;
   }
   if (withBase) {
     const change = report.contractChange;
