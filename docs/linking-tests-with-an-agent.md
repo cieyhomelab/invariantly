@@ -2,6 +2,8 @@
 
 You have an approved `invariants.yaml`. `invariantly check` still fails, because no test is linked to a rule yet. This page gives you a prompt that asks your own coding agent to add the links to tests you already have.
 
+> **A read-only alternative:** `invariantly link` (not in a release yet) asks your `claude` CLI to propose registry links (entries of a rule's `tests` list) for the rules that have no active test, checks each one against its own test scan, and writes them only to a draft, `invariants.links.proposed.yaml`, for you to review. It never edits a test file. See [README → `link`](../README.md#propose-test-links-for-uncovered-rules-link). The prompt below instead lets your agent add markers to your test files.
+
 ## What a link is
 
 A link is a marker on a test that names the rule the test proves. `check` reads two forms, as text, without running your tests:
