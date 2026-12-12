@@ -37,6 +37,13 @@ Usage:
                                          \`claude\` run as analyze. Creates only that file, only when
                                          nothing exists at that path, and never changes
                                          invariants.yaml; does not run in CI
+  invariantly link [dir] [--json]        Write proposed test links for the rules that have no active
+                                         test to invariants.links.proposed.yaml at the root of the
+                                         git repository that contains [dir] (default: .), from one
+                                         read-only \`claude\` run. invariantly keeps only links to a
+                                         test its own scan finds, unique and active. Creates only
+                                         that file, only when nothing exists at that path, and never
+                                         changes invariants.yaml or a test; does not run in CI
   invariantly --version
   invariantly --help
 
@@ -58,6 +65,13 @@ Exit codes:
             nothing to analyse, a draft already exists, the root is not writable, invariants.yaml
             unreadable or invalid, writing failed, CI set, CLI missing, failing or not signed in,
             timeout, or Windows. Failures print nothing to stdout and create no file.
+  link      0 a draft with at least one verified link written, a valid agent output left no
+            verified link (no file), or no rule needed a link (no agent started), 1 the agent
+            ran but its output is invalid or used a refused tool, or the draft failed its check,
+            2 usage error, [dir] missing or not in a readable git work tree, nothing to analyse,
+            a draft already exists, the root is not writable, invariants.yaml missing,
+            unreadable or invalid, writing failed, CI set, CLI missing, failing or not signed
+            in, timeout, or Windows. Failures print nothing to stdout and create no file.
 --json documents carry "schemaVersion": 1; unknown reason kinds and warning codes must be ignored.
 Format: https://github.com/invariantly-dev/invariantly/blob/main/schema/invariants.v0.schema.json`;
 
@@ -120,6 +134,17 @@ async function main(argv: string[]): Promise<number> {
     // Loaded only for `propose`, so `check` and `validate` never load the runner or a process module (INV-06).
     const { propose } = await import("./propose.js");
     const { exitCode, stdout } = await propose(positionals[1] ?? ".", { json: values.json, schema }, { stderr: (line) => console.error(line) });
+    for (const line of stdout) console.log(line);
+    return exitCode;
+  }
+  if (command === "link") {
+    if (positionals.length > 2 || values.base !== undefined) {
+      console.error(`link takes at most one directory and --json\n\n${HELP}`);
+      return 2;
+    }
+    // Loaded only for `link`, so `check` and `validate` never load the runner or a process module (INV-06).
+    const { link } = await import("./link.js");
+    const { exitCode, stdout } = await link(positionals[1] ?? ".", { json: values.json, schema }, { stderr: (line) => console.error(line) });
     for (const line of stdout) console.log(line);
     return exitCode;
   }

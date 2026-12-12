@@ -87,7 +87,7 @@ rules:
     rationale: "A tool that touched agent credentials could leak a user's subscription session or breach the provider's terms; this boundary must hold for every agent command, starting with doctor."
     status: approved
     check: integration
-    components: [packages/cli/src/doctor.ts, packages/cli/src/index.ts, packages/cli/src/runner.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts]
+    components: [packages/cli/src/doctor.ts, packages/cli/src/index.ts, packages/cli/src/runner.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts, packages/cli/src/link.ts]
   # INV-12 to INV-16 guard the claude runner (issue #69, E03-S02-T01; .ai/specs/2026-12-11-claude-runner.md);
   # added with their [INV-NN] tests in the runner implementation PR, with INV-11's runner.ts component;
   # a maintainer approves them there.
@@ -97,14 +97,14 @@ rules:
     rationale: "Agent runs in CI would use a personal provider session on shared infrastructure and put an AI call into the CI path."
     status: approved
     check: integration
-    components: [packages/cli/src/runner.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts]
+    components: [packages/cli/src/runner.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts, packages/cli/src/link.ts]
   - id: INV-13
     statement: "The agent runner writes no file, starts the agent with read-only tools only (no shell, file-writing, web or MCP tools, no repository-controlled CLI settings), and treats its output as data that is schema-validated and never executed."
     source: "Issue #69; #68 AC3–AC5; product brief R04, D14"
     rationale: "Agents run on repositories that may not be trusted before the sandbox exists; analyze and propose rely on the runner leaving the repository untouched."
     status: approved
     check: integration
-    components: [packages/cli/src/runner.ts, packages/cli/src/candidates.ts]
+    components: [packages/cli/src/runner.ts, packages/cli/src/candidates.ts, packages/cli/src/link.ts]
   - id: INV-14
     statement: "The agent runner runs one agent at a time by default and never more than two at once, and starts each agent at most once."
     source: "Issue #69; #68 AC6; product brief R02, D31"
@@ -118,7 +118,7 @@ rules:
     rationale: "D31 lets the runner start the user's CLI only on the condition that invariantly does not promote subscription use."
     status: approved
     check: example
-    components: [README.md, packages/cli/src/runner.ts, packages/cli/src/doctor.ts, packages/cli/src/index.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts]
+    components: [README.md, packages/cli/src/runner.ts, packages/cli/src/doctor.ts, packages/cli/src/index.ts, packages/cli/src/analyze.ts, packages/cli/src/propose.ts, packages/cli/src/link.ts]
   - id: INV-16
     statement: "The agent runner maps every outcome to exit 0 (candidates produced), 1 (the agent ran but its output is empty, invalid or used a refused tool) or 2 (usage or environment error, including a timeout), stops an agent at its timeout, and prints only its own failure messages, never the agent's text."
     source: "Issue #69; #66 owner answers of 2026-12-10; #68 AC7, #70 AC7"
@@ -160,6 +160,24 @@ rules:
     check: integration
     components: [packages/cli/src/propose.ts, packages/cli/src/index.ts]
 
+  # INV-21 and INV-22 guard link (issue #108; .ai/specs/2026-12-12-link-tests-to-rules.md, phase 2).
+  # Added with their [INV-NN] tests in the link implementation PR, with link.ts in the components
+  # of INV-11, INV-12, INV-13 and INV-15; a maintainer approves them there.
+  - id: INV-21
+    statement: "`invariantly link` creates no file but invariants.links.proposed.yaml at the work-tree root, creates it only when nothing exists at that path and only from a draft in which every link names one existing, active test found by invariantly's own scan, changes no other file (invariants.yaml, every test file and every contract path included), deletes no file except a draft it created in the same run when writing it failed, and never opens a path named in the agent's output."
+    source: "Issue #108; .ai/specs/2026-12-12-link-tests-to-rules.md (Q5, Q6, step 11); product brief D32, R01, D14, N03"
+    rationale: "A wrong link creates false coverage, which is worse than a red rule (D27); link may only propose, the owner copies links by hand (R01), and a draft that touched the registry, a test or an agent-named path would change promises or tests without a human."
+    status: approved
+    check: integration
+    components: [packages/cli/src/link.ts, packages/cli/src/check.ts, packages/cli/src/index.ts]
+  - id: INV-22
+    statement: "`invariantly link` exits 0 after writing a draft with at least one verified link, after a valid agent output that leaves no verified link (no file), or when no rule is a target (no agent started), 1 when the agent's output is missing, invalid or used a refused tool, or the draft built from it fails its in-memory check, and 2 for a usage, repository, registry, file or environment error, including an existing draft; on failure it prints nothing to stdout."
+    source: "Issue #108; .ai/specs/2026-12-12-link-tests-to-rules.md (Q6, exit codes of link); #66 owner answers of 2026-12-10"
+    rationale: "Scripts branch on these codes; an empty but valid result is not a failure because the prompt asks the agent to stay silent when unsure, and a mixed stdout on failure would be read as a result."
+    status: approved
+    check: integration
+    components: [packages/cli/src/link.ts, packages/cli/src/index.ts]
+
 contract_paths:
   - invariants.yaml
   - schema/**
@@ -171,5 +189,6 @@ contract_paths:
   - packages/cli/src/runner.ts
   - packages/cli/src/analyze.ts
   - packages/cli/src/propose.ts
+  - packages/cli/src/link.ts
   - action.yml
   - action/**
