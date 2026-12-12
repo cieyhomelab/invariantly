@@ -16,7 +16,7 @@ Use this repository to build `@invariantly/cli`, the tool that validates an `inv
 | change the build, packaging or published files | `packages/cli/package.json`, `packages/cli/scripts/copy-assets.mjs` | root files are the source; package copies are generated |
 | change the GitHub Action | `action.yml`, `action/run.mjs` | contract path; keep INV-10 green; no AI call, no secret, inputs only via `env:` |
 | change CI | `.github/workflows/ci.yml` | keep Node 22 and 24; no AI calls in CI |
-| change user-facing docs or the threat model | `README.md`, `docs/format.md`, `SECURITY.md` | describe what ships today; roadmap items stay labelled as planned |
+| change user-facing docs or the threat model | `README.md`, `docs/commands.md`, `docs/format.md`, `docs/agent-runner.md`, `docs/github-action.md`, `SECURITY.md` | describe what ships today; roadmap items stay labelled as planned; README is a short landing page whose docs links are absolute `https://github.com/invariantly-dev/invariantly/blob/main/…` URLs (npm ships only README.md); command reference lives in `docs/commands.md` |
 | <!-- discovery:routing-start --> product discovery, the product brief, or the backlog | `.ai/specs/product-brief.md`, `.ai/specs/research/`, `.ai/specs/backlog.md`, *Definition of Ready* and *Product decisions as a protected contract* in `SDLC.md` | the brief's non-goals, business rules and decisions are a protected contract; synthetic personas are hypotheses, not evidence <!-- discovery:routing-end --> |
 
 ## Always
@@ -79,6 +79,9 @@ pnpm --filter @invariantly/cli test -t INV-04   # only the tests guarding one ru
 
 ```
 .github/workflows/ci.yml     CI: install, test, validate (Node 22, 24)
+docs/commands.md             reference for every command: behaviour, exit codes, --json
+docs/agent-runner.md         how agent commands start the claude CLI
+docs/github-action.md        the GitHub Action
 docs/format.md               human description of format v0
 schema/                      JSON Schema, source of truth for the format
 invariants.yaml              this repo's own rules (dogfooding)
