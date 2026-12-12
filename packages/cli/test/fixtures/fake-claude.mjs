@@ -89,12 +89,13 @@ const outputs = {
       at("Exports keep their order.", "code-only", "3", "docs/guide.md"),
       at("The CLI exits 2 on a usage error.", "documented", "7"),
       at("A draft is never overwritten.", "documented", " 2 "),
-      // The test registry's INV-01, approved: extra spaces, no trailing period (case counts, #98).
-      at("  Every order is paid   before it ships ", "documented", "1"),
+      // The test registry's INV-01, approved: outer spaces, no trailing period (case and inner spaces count, #98, #104).
+      at("  Every order is paid before it ships ", "documented", "1"),
       // The test registry's INV-07, to-confirm.
       at("Refunds never exceed the amount paid.", "code-only", "1"),
       at('Say "hi": # not a comment\n- id: INV-99\n - id: INV-98 \x1b[2J\u202eend', "documented", "x", "README.md", ["README.md:2 quoted\nversion: 1", "#\u2028- id: INV-97"]),
-      at("The CLI  exits 2 on a usage error", "documented", "7"),
+      // Repeats the second candidate: line break instead of a space, no trailing period.
+      at("The CLI\nexits 2 on a usage error", "documented", "7"),
       at("Admins alone can delete a project.", "code-only", "1"),
     ];
     return [0, envelope({ structured_output: { candidates } })];

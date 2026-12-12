@@ -3,7 +3,7 @@ import { constants, access as realAccess, lstat as realLstat, open as realOpen, 
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Document, isScalar, parse, Scalar, type YAMLMap, type YAMLSeq } from "yaml";
-import { checkSources, DEFAULT_PROMPT_URL, loadPrompt, MAX_PRINTED, printable } from "./analyze.js";
+import { MESSAGES as ANALYZE_MESSAGES, checkSources, DEFAULT_PROMPT_URL, loadPrompt, MAX_PRINTED, printable } from "./analyze.js";
 import { toJsonReport, type Candidate } from "./candidates.js";
 import { isCi, type Probe } from "./doctor.js";
 import { GitError, openRepo } from "./git.js";
@@ -84,6 +84,9 @@ export interface DraftData {
   rules: DraftRule[];
 }
 
+/** A note about a kept candidate's source, written as a comment line above its rule. */
+export type SourceNote = { kind: "missing" } | { kind: "symlink" } | { kind: "unchecked"; code: string };
+
 /** The ids and normalised statements of the registry read in step 6. */
 export interface Registry {
   ids: string[];
@@ -157,16 +160,36 @@ export const MESSAGES = {
     "The ids are provisional: never give a rule an id that a deleted rule had.",
   ],
   report: (input: ReportInput) => humanReport(input),
+  /** The comment line above a rule kept with a `source-missing` or `source-unverified` warning, without the `#`. */
+  sourceNote: (note: SourceNote) =>
+    note.kind === "missing"
+      ? "source not found in the repository"
+      : note.kind === "symlink"
+        ? "source not verified: symbolic link"
+        : `source not verified: could not be checked (${commentText(note.code)})`,
 };
 
 /** Plain scalars YAML 1.1 resolves to a boolean, null or number (including sexagesimal and `.inf`/`.nan`). */
 const YAML_1_1_AMBIGUOUS = /^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF|null|Null|NULL|~|[-+]?(?:\.[0-9_]+|[0-9][0-9_]*(?:[.:][0-9_]*)*)(?:[eE][-+]?[0-9]+)?|0x[0-9a-fA-F_]+|0b[01_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 
 const LINE_SEPARATORS = /[\u2028\u2029\uFEFF]/g;
+// The same sequences and characters `printable()` in analyze.ts removes or replaces.
+const CSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const OSC = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g;
+const LINE_BREAK = /\r\n|[\t\r\n]/g;
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
-/** A value of the draft: `printable()` with no cap, without U+2028, U+2029 or U+FEFF. Never cut: `filterCandidates` drops a candidate with a value longer than `MAX_VALUE`. */
+/**
+ * A value of the draft: the agent's text exactly, except that ANSI CSI and OSC sequences are
+ * removed, each line break (CR LF, CR or LF) and tab becomes one space, every other C0 and C1
+ * control, the bidirectional controls and U+2028, U+2029 and U+FEFF are removed, and leading and
+ * trailing whitespace is trimmed. Runs of spaces inside the text are kept (#104); terminal output
+ * goes through `printable()`, which may still collapse them. Never cut: `filterCandidates` drops a
+ * candidate with a value longer than `MAX_VALUE`.
+ */
 export function cleanValue(text: string): string {
-  return printable(text, Number.POSITIVE_INFINITY).replace(LINE_SEPARATORS, "");
+  return text.replace(CSI, "").replace(OSC, "").replace(LINE_BREAK, " ").replace(CONTROL, "").replace(BIDI, "").replace(LINE_SEPARATORS, "").trim();
 }
 
 /** Agent text in a comment of the draft: `printable()` with a 200-character cap, without U+2028, U+2029 or U+FEFF. */
@@ -174,9 +197,13 @@ export function commentText(text: string): string {
   return printable(text, MAX_COMMENT).replace(LINE_SEPARATORS, "");
 }
 
-/** Q2: `printable()` with no cap, NFC, trim, whitespace runs collapsed, one trailing `.` removed. Case is kept: it can change a promise's meaning (#98). */
+/**
+ * Q2: the value written to the draft (`cleanValue`), NFC, one trailing `.` removed. Inner whitespace
+ * is not collapsed: `A  B` and `A B` are different statements, as they are different values (#104).
+ * Case is kept: it can change a promise's meaning (#98).
+ */
 export function normaliseStatement(text: string): string {
-  const s = printable(text, Number.POSITIVE_INFINITY).normalize("NFC").trim().replace(/\s+/g, " ");
+  const s = cleanValue(text).normalize("NFC");
   return s.endsWith(".") ? s.slice(0, -1) : s;
 }
 
@@ -217,8 +244,16 @@ export interface BuiltDraft {
   rules: Candidate[];
 }
 
-/** Orders the candidates, assigns ids and serialises the draft through the `yaml` Document API. */
-export function buildDraft(candidates: readonly Candidate[], registry: Registry | undefined, promptVersion: string): BuiltDraft {
+/**
+ * Orders the candidates, assigns ids and serialises the draft through the `yaml` Document API.
+ * `notes` holds the source warnings of kept candidates; each becomes the comment line right above its rule.
+ */
+export function buildDraft(
+  candidates: readonly Candidate[],
+  registry: Registry | undefined,
+  promptVersion: string,
+  notes: ReadonlyMap<Candidate, SourceNote> = new Map(),
+): BuiltDraft {
   const rules = orderCandidates(candidates);
   const ids = nextIds(registry?.ids ?? [], rules.length);
   const data: DraftData = {
@@ -258,12 +293,14 @@ export function buildDraft(candidates: readonly Candidate[], registry: Registry 
     }
     lines.push(`lens: ${commentText(c.lens)}`);
     for (const item of c.evidence) lines.push(`evidence: ${commentText(item)}`);
+    const note = notes.get(c);
+    if (note !== undefined) lines.push(MESSAGES.sourceNote(note));
     (seq.items[i] as YAMLMap).commentBefore = lines.map((line) => ` ${line}`).join("\n");
   });
   return { text: doc.toString({ lineWidth: 0 }), data, rules };
 }
 
-/** Step 11: the draft text is a valid registry, parses to exactly `data`, has unique ids none of which is in the registry, and no two rules with the same (normalised) statement. */
+/** Step 11: the draft text is a valid registry, parses to exactly `data`, has unique ids none of which is in the registry, and no two rules with the same normalised statement (`normaliseStatement`: cleaned value, NFC, one trailing `.`; inner whitespace kept). */
 export function checkDraft(text: string, data: DraftData, registryIds: readonly string[], schema: object): Problem[] {
   const problems: Problem[] = [];
   const result = validateText(text, schema, DRAFT_NAME);
@@ -306,6 +343,31 @@ export function readRegistry(text: string): Registry {
     if (!statements.has(key)) statements.set(key, rule.id);
   }
   return { ids, statements };
+}
+
+/**
+ * The source warnings of `checkSources` per kept candidate, recovered by matching the exact warning
+ * text analyze.ts writes for that candidate's number and source. `number(c)` is as in `filterCandidates`.
+ */
+export function sourceNotes(kept: readonly Candidate[], warnings: readonly string[], number: (c: Candidate) => number): Map<Candidate, SourceNote> {
+  const notes = new Map<Candidate, SourceNote>();
+  const tail = "); kept";
+  for (const c of kept) {
+    const n = number(c);
+    if (warnings.includes(ANALYZE_MESSAGES.sourceMissing(n, c.source))) {
+      notes.set(c, { kind: "missing" });
+      continue;
+    }
+    if (warnings.includes(ANALYZE_MESSAGES.sourceSymlink(n, c.source))) {
+      notes.set(c, { kind: "symlink" });
+      continue;
+    }
+    const sample = ANALYZE_MESSAGES.sourceUnchecked(n, c.source, "CODE");
+    const head = sample.slice(0, sample.lastIndexOf("CODE"));
+    const unchecked = warnings.find((w) => w.startsWith(head) && w.endsWith(tail));
+    if (unchecked !== undefined) notes.set(c, { kind: "unchecked", code: unchecked.slice(head.length, -tail.length) });
+  }
+  return notes;
 }
 
 export interface FilterResult {
@@ -537,7 +599,7 @@ export async function propose(dir: string, options: { json: boolean; schema: obj
   if (filtered.kept.length === 0) return fail(1, [...warnings.map((w) => `⚠ ${w}`), ...MESSAGES.noneLeft()]);
 
   // 11. Build and check in memory, before any write.
-  const built = buildDraft(filtered.kept, registry, promptVersion);
+  const built = buildDraft(filtered.kept, registry, promptVersion, sourceNotes(filtered.kept, sources.warnings, (c) => place.get(c)!));
   const problems = (deps.checkDraft ?? checkDraft)(built.text, built.data, registry?.ids ?? [], options.schema);
   if (problems.length > 0) return fail(1, MESSAGES.draftInvalid(problems));
 

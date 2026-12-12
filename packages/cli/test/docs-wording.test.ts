@@ -126,11 +126,13 @@ describe("no subscription advertising", () => {
       PROPOSE.valueTooLong(1, "statement"),
       PROPOSE.statementCovered(2, "INV-01"),
       PROPOSE.statementRepeated(3, 1),
+      ...(["missing", "symlink"] as const).map((kind) => PROPOSE.sourceNote({ kind })),
+      PROPOSE.sourceNote({ kind: "unchecked", code: "EACCES" }),
       ...PROPOSE.draftHeader("candidates-v3+529e7e6776cd+skip-registry-v1+39605bb6eb1e"),
       ...PROPOSE.report(report(true)),
       ...PROPOSE.report(report(false)),
     ];
-    expect(Object.keys(PROPOSE)).toHaveLength(24);
+    expect(Object.keys(PROPOSE)).toHaveLength(25);
     expect(texts.length).toBeGreaterThan(40);
     expect(texts.filter((line) => DENY.test(line))).toEqual([]);
     expect(texts.filter((line) => line.includes("%"))).toEqual([]);

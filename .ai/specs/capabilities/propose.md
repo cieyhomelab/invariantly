@@ -59,11 +59,15 @@ Source: .ai/specs/2026-12-11-propose.md
 Source: .ai/specs/2026-12-11-propose.md
 
 ## Requirement: Covered and repeated statements removed by invariantly (#70 AC5)
-`propose` SHALL drop every candidate whose normalised statement (Q2) equals that of a rule in `invariants.yaml` (any status) or of an earlier candidate, with a `statement-covered` or `statement-repeated` warning, whatever the agent was told. No draft id SHALL equal an id in `invariants.yaml`.
+`propose` SHALL drop every candidate whose normalised statement (Q2) equals that of a rule in `invariants.yaml` (any status) or of an earlier candidate, with a `statement-covered` or `statement-repeated` warning, whatever the agent was told. Two statements that differ only in runs of spaces inside the text SHALL NOT count as the same (#104). No draft id SHALL equal an id in `invariants.yaml`.
 
 ### Scenario: Covered statements ignored
-- WHEN the fake returns a candidate whose statement is an existing `approved` rule's statement with extra spaces and without its trailing period, one equal to a `to-confirm` rule's statement, the same new statement twice, and two new statements
+- WHEN the fake returns a candidate whose statement is an existing `approved` rule's statement with leading and trailing spaces and without its trailing period, one equal to a `to-confirm` rule's statement, the same new statement twice, and two new statements
 - THEN the draft holds exactly the two new statements and the first copy of the repeated one, `warnings[]` holds two `statement-covered` entries naming the existing ids and one `statement-repeated` entry, and no draft id is in the registry
+
+##### Scenario: Inner spacing is kept (#104)
+- WHEN two candidates' statements are `Accept "A  B".` (two spaces) and `Accept "A B".`
+- THEN neither is dropped, the draft holds both, and each statement reads back from the draft exactly as cleaned (two spaces and one space)
 
 ##### Scenario: Case is kept (#98)
 - WHEN two candidates' statements are `The JSON field "ID" is required.` and `The JSON field "id" is required.`, or a candidate's statement differs from a registry rule's only in case
@@ -81,7 +85,7 @@ Source: .ai/specs/2026-12-11-propose.md
 Source: .ai/specs/2026-12-11-propose.md
 
 ## Requirement: A valid, ordered, serialised draft
-The draft SHALL be a format-v0 registry built only through the `yaml` `Document` API, with the shape, order and comments of *The draft file*. Every comment line SHALL be a single line. Values SHALL be `printable()`-clean, without U+2028, U+2029 or U+FEFF. The draft SHALL pass `validate` with exit `0`. No candidate that passed the filters SHALL be missing from it.
+The draft SHALL be a format-v0 registry built only through the `yaml` `Document` API, with the shape, order and comments of *The draft file*. Every comment line SHALL be a single line. Values SHALL be the agent's text with only ANSI sequences, control characters, bidirectional controls and U+2028, U+2029 and U+FEFF removed, each line break and tab turned into one space, and leading and trailing whitespace trimmed; runs of spaces inside a value SHALL be kept (#104). A rule kept with a `source-missing` or `source-unverified` warning SHALL have a comment line above it that names the warning. The draft SHALL pass `validate` with exit `0`. No candidate that passed the filters SHALL be missing from it.
 
 ### Scenario: Order and statuses
 - WHEN the fake returns code-only and documented candidates across lenses `7`, `1`, `3`, `" 2 "` and `"x"`, interleaved
