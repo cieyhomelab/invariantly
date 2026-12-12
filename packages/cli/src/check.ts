@@ -59,6 +59,8 @@ export interface CheckResult {
   linkProblems: LinkProblem[];
   /** Diagnostics that do not change the result, in the order they were found. */
   warnings: Warning[];
+  /** Human output only, not in `--json`: why a link was not found, by `linkProblems[].path` (e.g. "names a suite, not a test"). */
+  linkNotes: Map<string, string>;
 }
 
 /**
@@ -115,7 +117,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   };
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
-  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], linkProblems: [], warnings };
+  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], linkProblems: [], warnings, linkNotes: new Map<string, string>() };
   if (!registry.ok) return { ...registry, ...empty };
 
   const rules = (parse(text) as { rules: { id: string; tests?: string[] }[] }).rules;
@@ -212,12 +214,14 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     (pytest !== undefined && isPythonTestCandidate(rel) && selectPythonFiles({ py: [rel], seen: found.seen }, pytest).length > 0);
   const registryLinks: TestLink[] = [];
   const linkProblems: LinkProblem[] = [];
+  const linkNotes = new Map<string, string>();
   rules.forEach((rule, r) => {
     (rule.tests ?? []).forEach((written, j) => {
       const path = `/rules/${r}/tests/${j}`;
       const resolution = index.resolve(written);
       if (resolution.kind === "ambiguous") {
         linkProblems.push({ code: "link-ambiguous", id: rule.id, path, test: written });
+        linkNotes.set(path, `matches ${resolution.count} tests`);
       } else if (resolution.kind === "resolved") {
         const t = resolution.test;
         registryLinks.push({ id: rule.id, file: t.file, line: t.line, test: t.test, active: t.active, via: "registry", ref: t.ref });
@@ -234,6 +238,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
           });
         } else {
           linkProblems.push({ code: "link-not-found", id: rule.id, path, test: written });
+          if (resolution.kind === "suite") linkNotes.set(path, "names a suite, not a test");
         }
       }
     });
@@ -265,6 +270,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     links: [...links.filter((l) => ids.has(l.id)), ...registryLinks],
     linkProblems,
     warnings,
+    linkNotes,
   };
 }
 

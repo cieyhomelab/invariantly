@@ -14,7 +14,9 @@ Usage:
   invariantly validate [file] [--json]   Check a registry (default: invariants.yaml)
   invariantly check [file] [--json] [--base <ref>]
                                          Validate the registry, then check that every rule has an
-                                         active [INV-NN] test and every marker names a rule
+                                         active test, linked by an [INV-NN] marker or by the rule's
+                                         tests list, every marker names a rule and every listed
+                                         test exists
                                          (scans *.test.* / *.spec.* files and pytest's test_*.py /
                                          *_test.py files under the registry's directory)
     --base <ref>                         Also report whether the commits since the merge base of
@@ -40,9 +42,10 @@ Usage:
 
 Exit codes:
   validate  0 valid, 1 invalid registry, 2 usage or file error.
-  check     0 valid and every rule linked, 1 invalid registry, a rule without an active test
-            or a marker naming an unknown rule, 2 usage or file error (with --base also an
-            unknown ref, a missing merge base or a repository the reader cannot handle).
+  check     0 valid and every rule linked, 1 invalid registry, a rule without an active test,
+            a marker naming an unknown rule, or a tests entry naming no test or several tests,
+            2 usage or file error (with --base also an unknown ref, a missing merge base or
+            a repository the reader cannot handle).
   doctor    0 the Claude CLI starts, 2 usage error, CLI missing or not usable, CI set, or Windows.
   analyze   0 at least one candidate rule kept, 1 the agent ran but its output is empty,
             invalid, used a refused tool or named only sources outside the repository, 2 usage
@@ -168,8 +171,8 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (values.json) {
-    // schemaVersion comes first; check's warnings are reported here, not on stderr.
-    const { warnings, ...rest } = result as CheckResult;
+    // schemaVersion comes first; check's warnings are reported here, not on stderr. linkNotes is for people only.
+    const { warnings, linkNotes: _notes, ...rest } = result as CheckResult;
     const doc = command === "check"
       ? { schemaVersion: 1, ...rest, ...(comparison ? { contractChange: comparison.contractChange } : {}), warnings }
       : { schemaVersion: 1, ...result };
@@ -193,7 +196,7 @@ function printCheck(file: string, result: CheckResult): void {
     console.log(`✔ ${file}: ${result.ruleCount} rule(s), each with an active test (${scanned})`);
     return;
   }
-  const count = result.untested.length + result.unknownMarkers.length;
+  const count = result.untested.length + result.unknownMarkers.length + result.linkProblems.length;
   console.error(`✖ ${file}: ${count} problem(s) (${scanned})`);
   for (const rule of result.untested) {
     const skipped = rule.skipped > 0 ? ` (${rule.skipped} skipped or todo)` : "";
@@ -201,6 +204,11 @@ function printCheck(file: string, result: CheckResult): void {
   }
   for (const m of result.unknownMarkers) {
     console.error(`  ${m.file}:${m.line}  marker [${m.id}] names no rule in the registry: "${m.test}"`);
+  }
+  for (const p of result.linkProblems) {
+    const what = p.code === "link-ambiguous" ? "linked test is ambiguous" : "linked test not found";
+    const note = result.linkNotes.get(p.path);
+    console.error(`  ${p.id}  ${what}${note ? ` (${note})` : ""}: ${p.test}  [${p.path}]`);
   }
 }
 
