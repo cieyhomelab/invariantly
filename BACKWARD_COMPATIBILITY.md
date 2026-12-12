@@ -32,7 +32,7 @@ Files: `schema/invariants.v0.schema.json`, `docs/format.md`, `invariants.yaml`.
 
 ### 2. CLI exit codes
 
-File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`), INV-08 (`check`), INV-18 (`analyze`, with `packages/cli/src/analyze.ts`) and INV-20 (`propose`, with `packages/cli/src/propose.ts`; on `main`, protected once it ships); `doctor`'s codes are covered by its CLI tests.
+File: `packages/cli/src/index.ts`. Guarded by INV-04 (`validate`), INV-08 (`check`), INV-18 (`analyze`, with `packages/cli/src/analyze.ts`) and INV-20 (`propose`, with `packages/cli/src/propose.ts`; since 0.0.5); `doctor`'s codes are covered by its CLI tests.
 
 | Code | `validate` | `check` | `doctor` | `analyze` | `propose` |
 |---|---|---|---|---|---|
@@ -72,7 +72,7 @@ File: `packages/cli/src/index.ts`, shape defined by `Result` and `Problem` in `p
 - **Breaking:** removing or renaming a command, flag or short alias; changing the default file; changing the bin name.
 - **Compatible:** new commands or flags that leave existing invocations unchanged.
 
-`propose`'s draft (on `main`, protected once it ships): the file name `invariants.proposed.yaml` at the work-tree root, created only when nothing exists at that path and never overwritten; a format-v0 registry holding only the new rules, with the keys `id`, `statement`, `source`, `rationale` and `status` (`proposed` or `to-confirm`). `validate` and `check` never read it unless it is named. Renaming the file, writing it elsewhere or overwriting an existing one is breaking (INV-19). The comment lines (including the `# source not …` line above a rule kept with a source warning) and the order of rules are for people and are not a contract. The values keep the agent's text except for the cleaning README → *Write a draft registry: `propose`* describes; which candidates count as the same statement (`statement-covered`, `statement-repeated`) may become stricter, so that fewer candidates are dropped, in any release (after 0.0.5, runs of spaces inside a statement count). `--json` is not affected: it always carries the agent's strings unchanged.
+`propose`'s draft (since 0.0.5): the file name `invariants.proposed.yaml` at the work-tree root, created only when nothing exists at that path and never overwritten; a format-v0 registry holding only the new rules, with the keys `id`, `statement`, `source`, `rationale` and `status` (`proposed` or `to-confirm`). `validate` and `check` never read it unless it is named. Renaming the file, writing it elsewhere or overwriting an existing one is breaking (INV-19). The comment lines (including the `# source not …` line above a rule kept with a source warning) and the order of rules are for people and are not a contract. The values keep the agent's text except for the cleaning README → *Write a draft registry: `propose`* describes; which candidates count as the same statement (`statement-covered`, `statement-repeated`) may become stricter, so that fewer candidates are dropped, in any release (since 0.0.6, runs of spaces inside a statement count). `--json` is not affected: it always carries the agent's strings unchanged.
 
 ### 5. Package exports
 
