@@ -4,26 +4,44 @@ import { parse } from "yaml";
 import { validateText, type Problem } from "./validate.js";
 
 // `invariantly check` links tests to rules by the `[INV-NN]` marker in vitest test
-// names and by `@pytest.mark.invariant("INV-NN")` in pytest files.
+// names, by `@pytest.mark.invariant("INV-NN")` in pytest files, and by the test
+// identifiers (`<file>::<name>`) listed in a rule's optional `tests` field.
 // It only reads files: it never writes, never imports or runs the code it scans,
 // and makes no network call (INV-05, INV-06).
 
-/** A test (or suite) whose name carries at least one `[INV-NN]` marker. */
+/** A test linked to a rule by a marker or by a registry link (or, in `unknownMarkers`, a marker naming no rule). */
 export interface TestLink {
   id: string;
   /** Path relative to the registry's directory, with `/` separators. */
   file: string;
   line: number;
+  /** The pytest node path, or the vitest test's own title. */
   test: string;
-  /** `false` when the test or an enclosing suite is skipped or todo. */
+  /** `false` when the test or an enclosing suite is skipped or todo (or the pytest test is deselected by `-m`). */
   active: boolean;
+  /** How the test is linked: a marker in the test file, or an entry of the rule's `tests` list. Set on `links[]`. */
+  via?: "marker" | "registry";
+  /** The test's identifier, `<file>::<name>`; absent for a vitest test whose title (or a suite's) is not a string literal. */
+  ref?: string;
+}
+
+/** A registry link that resolves to no test, or to more than one. Changes `ok` and the exit code. */
+export interface LinkProblem {
+  /** `link-not-found` or `link-ambiguous`; an open enum. */
+  code: string;
+  /** The rule whose `tests` entry it is. */
+  id: string;
+  /** Location of the entry in the registry, e.g. "/rules/2/tests/0". */
+  path: string;
+  /** The identifier as written in the registry. */
+  test: string;
 }
 
 export interface UntestedRule {
   id: string;
   /** Location of the rule in the registry, e.g. "/rules/3". */
   path: string;
-  /** How many skipped or todo tests carry this rule's marker. */
+  /** How many skipped or todo tests carry this rule's marker or are linked to it in the registry. */
   skipped: number;
 }
 
@@ -37,6 +55,8 @@ export interface CheckResult {
   untested: UntestedRule[];
   unknownMarkers: TestLink[];
   links: TestLink[];
+  /** Registry links that name no test (`link-not-found`) or several (`link-ambiguous`), in registry order. */
+  linkProblems: LinkProblem[];
   /** Diagnostics that do not change the result, in the order they were found. */
   warnings: Warning[];
 }
@@ -44,7 +64,7 @@ export interface CheckResult {
 /**
  * A diagnostic that does not change `ok` or the exit code.
  * `code` is an open enum: `pytest-config-invalid`, `pytest-option-ignored`, `lexical-fault`,
- * `skipif-runtime-condition` today; consumers must ignore codes they do not know.
+ * `skipif-runtime-condition`, `link-outside-test-set` today; consumers must ignore codes they do not know.
  */
 export interface Warning {
   code: string;
@@ -65,6 +85,11 @@ export interface FoundTest {
   ownMarkers: string[];
   /** Own markers plus those of enclosing suites. */
   markers: string[];
+  /**
+   * Titles of the enclosing suites and of this call, outermost first, when each is a plain `'…'` or `"…"`
+   * string literal (vitest only); undefined otherwise, and such a test cannot be named by a registry link.
+   */
+  titles?: string[];
 }
 
 const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -90,10 +115,10 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   };
   const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
-  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], warnings };
+  const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], linkProblems: [], warnings };
   if (!registry.ok) return { ...registry, ...empty };
 
-  const rules = (parse(text) as { rules: { id: string }[] }).rules;
+  const rules = (parse(text) as { rules: { id: string; tests?: string[] }[] }).rules;
   const ids = new Set(rules.map((r) => r.id));
   const root = dirname(file);
   const found = await findTestFiles(root);
@@ -114,6 +139,24 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   }
   const pyFiles = pytest ? selectPythonFiles(found, pytest) : [];
 
+  // Every test and suite the scan found, active or not, by identifier: what registry links resolve against.
+  const index = new TestIndex();
+  // Scanned files with a lexical fault: they supply no coverage, to markers and registry links alike.
+  const faulted = new Set<string>();
+  // `skipif` tests already warned about, so a test linked both ways is reported once.
+  const conditionalWarned = new Set<string>();
+  const warnConditional = (rel: string, t: { line: number; name: string }): void => {
+    const key = `${rel}\0${t.line}\0${t.name}`;
+    if (conditionalWarned.has(key)) return;
+    conditionalWarned.add(key);
+    warn({
+      code: "skipif-runtime-condition",
+      message: `${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`,
+      path: rel,
+      line: t.line,
+    });
+  };
+
   const links: TestLink[] = [];
   const unknownMarkers: TestLink[] = [];
   for (const rel of found.js) {
@@ -127,11 +170,14 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     if (scan.fault) {
       const { line, column, message } = scan.fault;
       warn({ code: "lexical-fault", message: `${rel}:${line}:${column}: ${message}; this file supplies no coverage`, path: rel, line });
+      faulted.add(rel);
       continue;
     }
     for (const t of scan.tests) {
+      const ref = jsTestRef(rel, t);
+      if (ref !== undefined) index.add({ kind: t.kind, file: rel, line: t.line, test: t.name, active: t.active, ref, conditional: false });
       if (t.kind !== "test") continue;
-      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
+      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active, via: "marker", ...(ref !== undefined ? { ref } : {}) });
     }
   }
   for (const rel of pyFiles) {
@@ -144,41 +190,135 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     if (scan.fault) {
       const { line, column, message } = scan.fault;
       warn({ code: "lexical-fault", message: `${rel}:${line}:${column}: ${message}; this file supplies no coverage`, path: rel, line });
+      faulted.add(rel);
       continue;
     }
     for (const t of scan.tests) {
+      const deselected = t.marks.some((mark) => pytest!.deselect.includes(mark));
+      const ref = `${rel}::${t.name}`;
+      // A test deselected by `-m` is inactive for a registry link, as a skipped one is.
+      index.add({ kind: t.kind, file: rel, line: t.line, test: t.name, active: t.active && !deselected, ref, conditional: t.conditional && !deselected });
       if (t.kind !== "test" || t.markers.length === 0) continue;
-      if (t.marks.some((mark) => pytest!.deselect.includes(mark))) continue;
-      if (t.conditional) {
-        warn({
-          code: "skipif-runtime-condition",
-          message: `${rel}:${t.line}: ${t.name}: coverage depends on a runtime condition (skipif)`,
-          path: rel,
-          line: t.line,
-        });
-      }
-      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active });
+      if (deselected) continue;
+      if (t.conditional) warnConditional(rel, t);
+      for (const id of t.markers) links.push({ id, file: rel, line: t.line, test: t.name, active: t.active, via: "marker", ref });
     }
   }
   unknownMarkers.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
 
+  // Registry links resolve against the identifiers built above; no file is opened for them.
+  const inTestSet = (rel: string): boolean =>
+    isJsTestPath(rel) ||
+    (pytest !== undefined && isPythonTestCandidate(rel) && selectPythonFiles({ py: [rel], seen: found.seen }, pytest).length > 0);
+  const registryLinks: TestLink[] = [];
+  const linkProblems: LinkProblem[] = [];
+  rules.forEach((rule, r) => {
+    (rule.tests ?? []).forEach((written, j) => {
+      const path = `/rules/${r}/tests/${j}`;
+      const resolution = index.resolve(written);
+      if (resolution.kind === "ambiguous") {
+        linkProblems.push({ code: "link-ambiguous", id: rule.id, path, test: written });
+      } else if (resolution.kind === "resolved") {
+        const t = resolution.test;
+        registryLinks.push({ id: rule.id, file: t.file, line: t.line, test: t.test, active: t.active, via: "registry", ref: t.ref });
+        if (t.conditional) warnConditional(t.file, { line: t.line, name: t.test });
+      } else {
+        const rel = linkFile(written);
+        if (resolution.kind === "none" && faulted.has(rel)) {
+          // The lexical-fault warning already says this file supplies no coverage.
+        } else if (resolution.kind === "none" && !inTestSet(rel)) {
+          warn({
+            code: "link-outside-test-set",
+            message: `${rule.id}: linked test ${written} is not in the test set (not a test file, or excluded by discovery or the pytest configuration); it supplies no coverage`,
+            path: rel,
+          });
+        } else {
+          linkProblems.push({ code: "link-not-found", id: rule.id, path, test: written });
+        }
+      }
+    });
+  });
+
   const untested: UntestedRule[] = [];
   rules.forEach((rule, index) => {
     const mine = links.filter((l) => l.id === rule.id);
-    if (!mine.some((l) => l.active)) {
-      untested.push({ id: rule.id, path: `/rules/${index}`, skipped: mine.length });
+    const linked = registryLinks.filter((l) => l.id === rule.id);
+    if (mine.some((l) => l.active) || linked.some((l) => l.active)) return;
+    // A test linked both ways, or by two registry entries, counts once.
+    const key = (l: TestLink) => `${l.file}\0${l.line}\0${l.test}`;
+    const seen = new Set(mine.map(key));
+    let skipped = mine.length;
+    for (const l of linked) {
+      if (seen.has(key(l))) continue;
+      seen.add(key(l));
+      skipped += 1;
     }
+    untested.push({ id: rule.id, path: `/rules/${index}`, skipped });
   });
 
   return {
     ...registry,
-    ok: untested.length === 0 && unknownMarkers.length === 0,
+    ok: untested.length === 0 && unknownMarkers.length === 0 && linkProblems.length === 0,
     testFileCount: found.js.length + pyFiles.length,
     untested,
     unknownMarkers,
-    links: links.filter((l) => ids.has(l.id)),
+    links: [...links.filter((l) => ids.has(l.id)), ...registryLinks],
+    linkProblems,
     warnings,
   };
+}
+
+/** A test or suite the scan found, under its identifier. */
+export interface IndexedTest {
+  kind: "suite" | "test";
+  file: string;
+  line: number;
+  /** As in `TestLink.test`. */
+  test: string;
+  /** For pytest, also `false` when the test is deselected by `-m`. */
+  active: boolean;
+  ref: string;
+  /** An otherwise active pytest test carrying `skipif`. */
+  conditional: boolean;
+}
+
+/** What a registry link resolves to: one test, several tests, a suite only, or nothing. */
+export type LinkResolution =
+  | { kind: "resolved"; test: IndexedTest }
+  | { kind: "ambiguous"; count: number }
+  | { kind: "suite" }
+  | { kind: "none" };
+
+/** Identifiers of scanned tests and suites, compared after Unicode NFC; nothing else is normalized. */
+export class TestIndex {
+  private readonly byRef = new Map<string, IndexedTest[]>();
+
+  add(test: IndexedTest): void {
+    const key = test.ref.normalize("NFC");
+    const list = this.byRef.get(key);
+    if (list) list.push(test);
+    else this.byRef.set(key, [test]);
+  }
+
+  /** Resolves an identifier as written in the registry. Only tests are linkable: a suite alone gives `suite`. */
+  resolve(written: string): LinkResolution {
+    const matches = this.byRef.get(written.normalize("NFC")) ?? [];
+    const tests = matches.filter((m) => m.kind === "test");
+    if (tests.length === 1) return { kind: "resolved", test: tests[0]! };
+    if (tests.length > 1) return { kind: "ambiguous", count: tests.length };
+    return matches.length > 0 ? { kind: "suite" } : { kind: "none" };
+  }
+}
+
+/** The vitest identifier of a scanned test or suite, `<file>::<title> > <title>`, when its titles are literal. */
+export function jsTestRef(rel: string, t: Pick<FoundTest, "titles">): string | undefined {
+  return t.titles === undefined ? undefined : `${rel}::${t.titles.join(" > ")}`;
+}
+
+/** The `<file>` part of a test identifier: everything before the first `::`. */
+export function linkFile(ref: string): string {
+  const at = ref.indexOf("::");
+  return at < 0 ? ref : ref.slice(0, at);
 }
 
 export interface FoundFiles {
@@ -271,7 +411,8 @@ function matchesPrefix(prefix: string[], parts: string[]): boolean {
 // source as text — it never evaluates it — and finds `describe`/`it`/`test`
 // calls whose first argument is a string literal.
 
-type Token = { type: "id" | "str" | "punct"; value: string; line: number };
+/** `quoted` marks a `'…'` or `"…"` string literal (not a template, regex or JSX placeholder). */
+type Token = { type: "id" | "str" | "punct"; value: string; line: number; quoted?: true };
 
 const SUITES = new Set(["describe", "suite", "fdescribe"]);
 const TESTS = new Set(["it", "test", "fit"]);
@@ -320,8 +461,8 @@ export function scanTests(source: string, options: ScanOptions = {}): JsScan {
 
 function testsIn(tokens: Token[]): FoundTest[] {
   const found: FoundTest[] = [];
-  type Frame = { close: string; active: boolean; markers: string[] };
-  const stack: Frame[] = [{ close: "", active: true, markers: [] }];
+  type Frame = { close: string; active: boolean; markers: string[]; titles: string[] | undefined };
+  const stack: Frame[] = [{ close: "", active: true, markers: [], titles: [] }];
   const pending = new Map<number, Omit<Frame, "close">>();
 
   for (let k = 0; k < tokens.length; k++) {
@@ -330,7 +471,7 @@ function testsIn(tokens: Token[]): FoundTest[] {
     if (tok.type === "punct") {
       const close = CLOSE[tok.value];
       if (close) {
-        stack.push({ close, ...(pending.get(k) ?? { active: top.active, markers: top.markers }) });
+        stack.push({ close, ...(pending.get(k) ?? { active: top.active, markers: top.markers, titles: top.titles }) });
       } else if (stack.length > 1 && tok.value === top.close) {
         stack.pop();
       }
@@ -380,8 +521,10 @@ function testsIn(tokens: Token[]): FoundTest[] {
       top.active && !ALWAYS_SKIPPED.has(base) && !modifiers.some((m) => INACTIVE_MODIFIERS.has(m)) && !noBody &&
       !conditionSkips;
 
-    found.push({ kind: isSuite ? "suite" : "test", name, line: tok.line, active, ownMarkers, markers });
-    pending.set(call, { active, markers });
+    const titles = top.titles !== undefined && nameTok?.quoted === true ? [...top.titles, name] : undefined;
+
+    found.push({ kind: isSuite ? "suite" : "test", name, line: tok.line, active, ownMarkers, markers, titles });
+    pending.set(call, { active, markers, titles });
   }
   return found;
 }
@@ -675,7 +818,7 @@ function tokenize(src: string, jsx = false): { tokens: Token[]; fault?: LexicalF
     } else if (c === '"' || c === "'") {
       const quoted = quoteFault(i);
       if (quoted) return { tokens, fault: quoted };
-      const tok: Token = { type: "str", value: "", line };
+      const tok: Token = { type: "str", value: "", line, quoted: true };
       const startColumn = column(i);
       i++;
       while (i < n && src[i] !== c && src[i] !== "\n") {

@@ -448,7 +448,7 @@ describe("check with pytest", () => {
       "tests/test_orders.py": `import pytest\n\n@pytest.mark.invariant("INV-02")\ndef test_paid_first():\n    assert True\n`,
     });
     expect(result).toMatchObject({ ok: true, untested: [], unknownMarkers: [], testFileCount: 1 });
-    expect(result.links).toEqual([{ id: "INV-02", file: "tests/test_orders.py", line: 4, test: "test_paid_first", active: true }]);
+    expect(result.links).toEqual([{ id: "INV-02", file: "tests/test_orders.py", line: 4, test: "test_paid_first", active: true, via: "marker", ref: "tests/test_orders.py::test_paid_first" }]);
     expect(warnings).toEqual([]);
   });
 
@@ -746,8 +746,8 @@ describe("check with a JS lexical fault", () => {
       ]);
       expect(result.links.filter((l) => l.test === "unrelated helper test")).toEqual([]);
       expect(result.links).toEqual([
-        { id: "INV-01", file: name, line: 2, test: "shows text", active: false },
-        { id: "INV-02", file: name, line: 8, test: "y", active: false },
+        { id: "INV-01", file: name, line: 2, test: "shows text", active: false, via: "marker", ref: `${name}::[INV-01] banner > shows text` },
+        { id: "INV-02", file: name, line: 8, test: "y", active: false, via: "marker", ref: `${name}::[INV-02] other > y` },
       ]);
     },
   );
@@ -864,8 +864,8 @@ describe("check with a JS lexical fault", () => {
     expect(warnings).toEqual([]);
     expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
     expect(result.links).toEqual([
-      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "shows text", active: false },
-      { id: "INV-02", file: "ui.test.tsx", line: 7, test: "[INV-02] other", active: true },
+      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "shows text", active: false, via: "marker", ref: "ui.test.tsx::[INV-01] banner > shows text" },
+      { id: "INV-02", file: "ui.test.tsx", line: 7, test: "[INV-02] other", active: true, via: "marker", ref: "ui.test.tsx::[INV-02] other" },
     ]);
   });
 
@@ -911,8 +911,8 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
       expect(exit).toBe(1);
       expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
       expect(result.links).toEqual([
-        { id: "INV-01", file: name, line: 1, test: "x", active: false },
-        { id: "INV-02", file: name, line: 1, test: "[INV-02] z", active: true },
+        { id: "INV-01", file: name, line: 1, test: "x", active: false, via: "marker", ref: `${name}::[INV-01] a > x` },
+        { id: "INV-02", file: name, line: 1, test: "[INV-02] z", active: true, via: "marker", ref: `${name}::[INV-02] z` },
       ]);
       expect(warnings).toEqual([]);
     },
@@ -933,8 +933,8 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
     expect(exit).toBe(1);
     expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
     expect(result.links).toEqual([
-      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "x", active: false },
-      { id: "INV-02", file: "ui.test.tsx", line: 5, test: "[INV-02] z", active: true },
+      { id: "INV-01", file: "ui.test.tsx", line: 2, test: "x", active: false, via: "marker", ref: "ui.test.tsx::[INV-01] a > x" },
+      { id: "INV-02", file: "ui.test.tsx", line: 5, test: "[INV-02] z", active: true, via: "marker", ref: "ui.test.tsx::[INV-02] z" },
     ]);
     expect(warnings).toEqual([]);
   });
@@ -986,8 +986,8 @@ describe("check with quotes that pair up in JSX text (issue #81)", () => {
     expect(warnings).toEqual([]);
     expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 1 }]);
     expect(result.links).toEqual([
-      { id: "INV-01", file: "ui.test.tsx", line: 3, test: "x", active: false },
-      { id: "INV-02", file: "ui.test.tsx", line: 9, test: "[INV-02] z", active: true },
+      { id: "INV-01", file: "ui.test.tsx", line: 3, test: "x", active: false, via: "marker", ref: "ui.test.tsx::[INV-01] a > x" },
+      { id: "INV-02", file: "ui.test.tsx", line: 9, test: "[INV-02] z", active: true, via: "marker", ref: "ui.test.tsx::[INV-02] z" },
     ]);
   });
 
@@ -1186,8 +1186,8 @@ describe("check reads quotes in JSX text as text", () => {
     expect(warnings).toEqual([]);
     expect(exit).toBe(0);
     expect(result.links).toEqual([
-      { id: "INV-01", file: name, line: 4, test: "shows the warning", active: true },
-      { id: "INV-02", file: name, line: 17, test: "[INV-02] renders the footer", active: true },
+      { id: "INV-01", file: name, line: 4, test: "shows the warning", active: true, via: "marker", ref: `${name}::[INV-01] checkout banner > shows the warning` },
+      { id: "INV-02", file: name, line: 17, test: "[INV-02] renders the footer", active: true, via: "marker", ref: `${name}::[INV-02] renders the footer` },
     ]);
   });
 
@@ -1550,4 +1550,234 @@ describe("check with markers only: characterization", () => {
     expect(ok.status).toBe(0);
     expect(ok.stdout).toBe(`✔ ${passing}: 1 rule(s), each with an active test (1 test file(s))\n`);
   }, 30_000);
+});
+
+// Registry links (spec 2026-12-12-link-tests-to-rules, phase 1): a rule's `tests` list names tests by
+// `<file>::<name>`, and `check` counts an active linked test exactly as it counts a marker.
+describe("check with registry links", () => {
+  const linked = (rules: { id: string; tests?: string[] }[], files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), "invariantly-links-"));
+    const text = `version: 0\nrules:\n${rules
+      .map((r) => `  - id: ${r.id}\n    statement: S.\n    source: s\n    rationale: r\n${r.tests ? `    tests:\n${r.tests.map((t) => `      - ${JSON.stringify(t)}\n`).join("")}` : ""}`)
+      .join("")}`;
+    writeFileSync(join(root, "invariants.yaml"), text);
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), body);
+    }
+    return join(root, "invariants.yaml");
+  };
+  const run = async (rules: { id: string; tests?: string[] }[], files: Record<string, string>) => {
+    const warnings: string[] = [];
+    const result = await checkFile(linked(rules, files), schema, { warn: (m) => warnings.push(m) });
+    return { result, warnings };
+  };
+
+  const vitest = [
+    `describe("orders", () => {`,
+    `  describe("refunds", () => {`,
+    `    it("never exceed the payment", () => {});`,
+    `    it.skip("are logged", () => {});`,
+    `  });`,
+    `  it("ship after payment", () => {});`,
+    `});`,
+    `it("top level", () => {});`,
+    `it("twice", () => {});`,
+    `it("twice", () => {});`,
+    `it(\`template \${x}\`, () => {});`,
+    `describe.each([1, 2])("each %i", () => { it("case", () => {}); });`,
+    ``,
+  ].join("\n");
+  const pytest = [
+    `import pytest`,
+    ``,
+    `def test_plain():`,
+    `    pass`,
+    ``,
+    `class TestValidate:`,
+    `    def test_read_only(self):`,
+    `        pass`,
+    ``,
+    `    @pytest.mark.skip`,
+    `    def test_skipped(self):`,
+    `        pass`,
+    ``,
+    `    @pytest.mark.slow`,
+    `    def test_slow(self):`,
+    `        pass`,
+    ``,
+    `@pytest.mark.parametrize("n", [1, 2])`,
+    `def test_param(n):`,
+    `    pass`,
+    ``,
+    `@pytest.mark.skipif(sys.platform == "win32", reason="posix")`,
+    `def test_posix():`,
+    `    pass`,
+    ``,
+  ].join("\n");
+  const files = { "test/orders.test.ts": vitest, "tests/test_registry.py": pytest, "pytest.ini": `[pytest]\naddopts = -m "not slow"\n` };
+
+  it("[INV-07] counts an active registry-linked vitest or pytest test with no marker, with via: registry", async () => {
+    const { result, warnings } = await run(
+      [
+        { id: "INV-01", tests: ["test/orders.test.ts::orders > refunds > never exceed the payment"] },
+        { id: "INV-02", tests: ["tests/test_registry.py::TestValidate::test_read_only", "tests/test_registry.py::test_plain"] },
+        { id: "INV-03", tests: ["test/orders.test.ts::top level"] },
+        { id: "INV-04", tests: ["tests/test_registry.py::test_param", "test/orders.test.ts::each %i > case"] },
+      ],
+      files,
+    );
+    expect(warnings).toEqual([]);
+    expect(result).toMatchObject({ ok: true, untested: [], unknownMarkers: [], linkProblems: [] });
+    expect(result.links).toEqual([
+      { id: "INV-01", file: "test/orders.test.ts", line: 3, test: "never exceed the payment", active: true, via: "registry", ref: "test/orders.test.ts::orders > refunds > never exceed the payment" },
+      { id: "INV-02", file: "tests/test_registry.py", line: 7, test: "TestValidate::test_read_only", active: true, via: "registry", ref: "tests/test_registry.py::TestValidate::test_read_only" },
+      { id: "INV-02", file: "tests/test_registry.py", line: 3, test: "test_plain", active: true, via: "registry", ref: "tests/test_registry.py::test_plain" },
+      { id: "INV-03", file: "test/orders.test.ts", line: 8, test: "top level", active: true, via: "registry", ref: "test/orders.test.ts::top level" },
+      { id: "INV-04", file: "tests/test_registry.py", line: 19, test: "test_param", active: true, via: "registry", ref: "tests/test_registry.py::test_param" },
+      { id: "INV-04", file: "test/orders.test.ts", line: 12, test: "case", active: true, via: "registry", ref: "test/orders.test.ts::each %i > case" },
+    ]);
+  });
+
+  it("[INV-07] a skipped or deselected linked test gives no coverage: the rule is untested and counted as skipped", async () => {
+    const { result } = await run(
+      [
+        { id: "INV-01", tests: ["test/orders.test.ts::orders > refunds > are logged"] },
+        { id: "INV-02", tests: ["tests/test_registry.py::TestValidate::test_skipped"] },
+        { id: "INV-03", tests: ["tests/test_registry.py::TestValidate::test_slow"] },
+      ],
+      files,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.linkProblems).toEqual([]);
+    expect(result.untested).toEqual([
+      { id: "INV-01", path: "/rules/0", skipped: 1 },
+      { id: "INV-02", path: "/rules/1", skipped: 1 },
+      { id: "INV-03", path: "/rules/2", skipped: 1 },
+    ]);
+    expect(result.links.map((l) => `${l.id}:${l.via}:${l.active}`)).toEqual(["INV-01:registry:false", "INV-02:registry:false", "INV-03:registry:false"]);
+  });
+
+  it("[INV-07] reports link-not-found for a missing file, a missing test, a suite, a parametrised case or a non-literal title", async () => {
+    const tests = [
+      "test/missing.test.ts::x",
+      "test/orders.test.ts::orders > refunds > never exceeds the payment",
+      "test/orders.test.ts::orders > refunds",
+      "tests/test_registry.py::TestValidate",
+      "tests/test_registry.py::test_param[1]",
+      "test/orders.test.ts::template ${…}",
+      "test/orders.test.ts::each 1 > case",
+      "tests/test_missing.py::test_x",
+    ];
+    const { result, warnings } = await run([{ id: "INV-01", tests }, { id: "INV-02", tests: ["test/orders.test.ts::top level"] }], files);
+    expect(warnings).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.linkProblems).toEqual(tests.map((test, j) => ({ code: "link-not-found", id: "INV-01", path: `/rules/0/tests/${j}`, test })));
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 0 }]);
+  });
+
+  it("[INV-07] reports link-ambiguous when two scanned tests share the identifier", async () => {
+    const { result } = await run([{ id: "INV-01", tests: ["test/orders.test.ts::twice"] }], files);
+    expect(result.ok).toBe(false);
+    expect(result.linkProblems).toEqual([{ code: "link-ambiguous", id: "INV-01", path: "/rules/0/tests/0", test: "test/orders.test.ts::twice" }]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 0 }]);
+  });
+
+  it("[INV-07] a link problem fails check even when every rule is covered", async () => {
+    const { result } = await run(
+      [{ id: "INV-01", tests: ["test/orders.test.ts::top level", "test/orders.test.ts::gone"] }],
+      files,
+    );
+    expect(result.untested).toEqual([]);
+    expect(result.linkProblems).toEqual([{ code: "link-not-found", id: "INV-01", path: "/rules/0/tests/1", test: "test/orders.test.ts::gone" }]);
+    expect(result.ok).toBe(false);
+  });
+
+  it.each([
+    ["a file that is not a test file", "src/orders.ts::x", {}],
+    ["a dot-directory", ".hidden/a.test.ts::x", { ".hidden/a.test.ts": `it("x", () => {});` }],
+    ["node_modules", "node_modules/p/a.test.ts::x", { "node_modules/p/a.test.ts": `it("x", () => {});` }],
+    ["a venv", "venv/lib/test_v.py::test_x", { "venv/lib/test_v.py": "def test_x(): pass\n" }],
+    ["a file outside testpaths", "other/test_o.py::test_x", { "pytest.ini": "[pytest]\ntestpaths = tests\n", "other/test_o.py": "def test_x(): pass\n" }],
+    ["a name python_files does not match", "tests/check_x.py::test_x", { "tests/check_x.py": "def test_x(): pass\n" }],
+    ["Python coverage withheld by an unsupported -m", "tests/test_registry.py::test_plain", { "pytest.ini": `[pytest]\naddopts = -m "slow or fast"\n` }],
+  ])("[INV-07] warns link-outside-test-set, with no coverage and no link problem, for %s", async (_label, test, extra) => {
+    const { result } = await run([{ id: "INV-01", tests: [test] }], { ...files, ...extra });
+    expect(result.linkProblems).toEqual([]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 0 }]);
+    expect(result.links).toEqual([]);
+    const outside = result.warnings.filter((w) => w.code === "link-outside-test-set");
+    expect(outside).toEqual([
+      {
+        code: "link-outside-test-set",
+        message: `INV-01: linked test ${test} is not in the test set (not a test file, or excluded by discovery or the pytest configuration); it supplies no coverage`,
+        path: test.slice(0, test.indexOf("::")),
+      },
+    ]);
+  });
+
+  it("[INV-07] a link into a file with a lexical fault gives no coverage and only the existing lexical-fault warning", async () => {
+    const { result } = await run([{ id: "INV-01", tests: ["test/broken.test.ts::a"] }], {
+      "test/broken.test.ts": "it(\"a\", () => {});\nconst t = `never closed;\n",
+    });
+    expect(result.linkProblems).toEqual([]);
+    expect(result.untested).toEqual([{ id: "INV-01", path: "/rules/0", skipped: 0 }]);
+    expect(result.warnings.map((w) => w.code)).toEqual(["lexical-fault"]);
+  });
+
+  it("[INV-07] a test linked by a marker and by the registry counts once; each link is listed with its own via", async () => {
+    const { result } = await run(
+      [{ id: "INV-01", tests: ["test/a.test.ts::s > [INV-01] guarded"] }, { id: "INV-02", tests: ["test/a.test.ts::s > [INV-01] guarded"] }],
+      { "test/a.test.ts": `describe("s", () => { it.skip("[INV-01] guarded", () => {}); });\n` },
+    );
+    expect(result.untested).toEqual([
+      { id: "INV-01", path: "/rules/0", skipped: 1 },
+      { id: "INV-02", path: "/rules/1", skipped: 1 },
+    ]);
+    expect(result.links.map((l) => `${l.id}:${l.via}:${l.ref}`)).toEqual([
+      "INV-01:marker:test/a.test.ts::s > [INV-01] guarded",
+      "INV-01:registry:test/a.test.ts::s > [INV-01] guarded",
+      "INV-02:registry:test/a.test.ts::s > [INV-01] guarded",
+    ]);
+  });
+
+  it("[INV-07] matches after Unicode NFC only: no case folding, no whitespace collapsing, no prefix match", async () => {
+    const composed = "café pays";
+    const decomposed = "café pays";
+    const { result } = await run(
+      [
+        { id: "INV-01", tests: [`test/a.test.ts::${decomposed}`] },
+        { id: "INV-02", tests: ["test/a.test.ts::CAFÉ PAYS", "test/a.test.ts::café  pays", "test/a.test.ts::café"] },
+      ],
+      { "test/a.test.ts": `it("${composed}", () => {});\n` },
+    );
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-02"]);
+    expect(result.linkProblems.map((p) => p.path)).toEqual(["/rules/1/tests/0", "/rules/1/tests/1", "/rules/1/tests/2"]);
+    expect(result.links[0]).toMatchObject({ id: "INV-01", via: "registry", ref: `test/a.test.ts::${composed}` });
+  });
+
+  it("[INV-07] warns skipif-runtime-condition once for a registry-linked skipif test", async () => {
+    const { result } = await run([{ id: "INV-01", tests: ["tests/test_registry.py::test_posix"] }], files);
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toEqual([
+      { code: "skipif-runtime-condition", message: "tests/test_registry.py:23: test_posix: coverage depends on a runtime condition (skipif)", path: "tests/test_registry.py", line: 23 },
+    ]);
+  });
+
+  it("[INV-07] a renamed vitest test breaks its registry link: link-not-found", async () => {
+    const before = await run([{ id: "INV-01", tests: ["test/a.test.ts::orders > ship after payment"] }], {
+      "test/a.test.ts": `describe("orders", () => { it("ship after payment", () => {}); });\n`,
+    });
+    expect(before.result.ok).toBe(true);
+    const after = await run([{ id: "INV-01", tests: ["test/a.test.ts::orders > ship after payment"] }], {
+      "test/a.test.ts": `describe("orders", () => { it("ships only after payment", () => {}); });\n`,
+    });
+    expect(after.result.ok).toBe(false);
+    expect(after.result.linkProblems).toEqual([{ code: "link-not-found", id: "INV-01", path: "/rules/0/tests/0", test: "test/a.test.ts::orders > ship after payment" }]);
+  });
+
+  it("returns no link problems for an invalid registry", async () => {
+    const { result } = await run([{ id: "INV-01", tests: ["no-separator"] }], files);
+    expect(result).toMatchObject({ ok: false, linkProblems: [], links: [], untested: [] });
+  });
 });
