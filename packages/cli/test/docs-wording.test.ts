@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MESSAGES } from "../src/analyze.js";
 import { MESSAGES as PROPOSE, type ReportInput } from "../src/propose.js";
+import { MESSAGES as LINK } from "../src/link.js";
 import { report, type DoctorResult } from "../src/doctor.js";
 import { describeFailure, FAILURE_KINDS, type RunnerFailure } from "../src/runner.js";
 
@@ -137,6 +138,51 @@ describe("no subscription advertising", () => {
     expect(texts.filter((line) => DENY.test(line))).toEqual([]);
     expect(texts.filter((line) => line.includes("%"))).toEqual([]);
     expect(PROPOSE.notice(root).join(" ")).toMatch(/you are responsible for staying within your own agreement with the provider/i);
+  });
+
+  it("[INV-15] the link notice, every link message and the draft header match no deny-list pattern", () => {
+    const root = "/home/user/repo";
+    const draft = `${root}/invariants.links.proposed.yaml`;
+    const test = "tests/a.test.ts::orders > rejects a negative amount";
+    const texts = [
+      ...LINK.notFound(root),
+      ...LINK.notDirectory(root),
+      ...LINK.unreadable(root, "EACCES"),
+      ...LINK.gitError(`no git repository found at or above ${root}`),
+      ...LINK.nothingToAnalyse(root),
+      ...LINK.draftExists(draft),
+      ...LINK.draftUnchecked(draft, "EACCES"),
+      ...LINK.notWritable(root),
+      ...LINK.registryMissing(),
+      ...LINK.registryUnreadable(`${root}/invariants.yaml`, "EISDIR"),
+      ...LINK.registryInvalid(`${root}/invariants.yaml`, 2),
+      ...LINK.scanFailed("EACCES"),
+      ...LINK.nothingToLink(),
+      ...LINK.brokenInstall("/usr/lib/node_modules/@invariantly/cli/dist/prompts/link-v1.md"),
+      ...LINK.notice(root),
+      ...LINK.draftInvalid([{ path: "/links/0/tests/0/test", message: "is not a verified link" }]),
+      ...LINK.draftAppeared(draft),
+      ...LINK.createFailed(draft, "EACCES"),
+      ...(["removed", "gone", "replaced", "unchecked"] as const).flatMap((c) => LINK.writeFailed(draft, "ENOSPC", c)),
+      ...LINK.written(draft),
+      ...LINK.noneKept(),
+      LINK.unknownRule(1, "INV-99"),
+      LINK.notTarget(2, "INV-01"),
+      ...(["invalid", "suite", "absent"] as const).map((why) => LINK.linkNotFound(3, test, why)),
+      ...(["inactive", "outside", "fault"] as const).map((why) => LINK.inactive(4, test, why)),
+      LINK.ambiguous(5, test, 2),
+      LINK.reasonMissing(6),
+      LINK.reasonTooLong(7),
+      LINK.repeated(8, 1),
+      ...LINK.draftHeader("link-v1+d3ec421eddca"),
+      LINK.noTestFound(["INV-04", "INV-06"]),
+      LINK.noTestFound([]),
+    ];
+    expect(Object.keys(LINK)).toHaveLength(31);
+    expect(texts.length).toBeGreaterThan(40);
+    expect(texts.filter((line) => DENY.test(line))).toEqual([]);
+    expect(texts.filter((line) => line.includes("%"))).toEqual([]);
+    expect(LINK.notice(root).join(" ")).toMatch(/you are responsible for staying within your own agreement with the provider/i);
   });
 
   it("[INV-15] the deny-list catches the wording it exists for", () => {

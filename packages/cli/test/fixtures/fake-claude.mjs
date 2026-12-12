@@ -12,7 +12,9 @@
 // crash, hang, denied, denied-crash, denied-invalid, huge, ok-sourced (analyze: sources
 // inside, missing, outside and through a symlink, and a statement full of control characters),
 // ok-propose (propose: documented and code-only candidates across lenses, two statements the
-// test registry already holds, a repeated statement and hostile strings).
+// test registry already holds, a repeated statement and hostile strings), ok-link (link: one
+// proposal per drop code plus kept links, for the repository link-boundary.test.ts builds),
+// ok-link-none (link: a valid empty list), bad-link (link: output that misses the link schema).
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -100,6 +102,30 @@ const outputs = {
     ];
     return [0, envelope({ structured_output: { candidates } })];
   },
+  "ok-link": () => {
+    const at = (id, test, reason = "It asserts the promise on the result.") => ({ id, test, reason });
+    const links = [
+      at("INV-02", "tests/orders.test.ts::orders > rejects a negative amount"),
+      at("INV-03", "tests/test_api.py::TestOrders::test_total"),
+      at("INV-04", "tests/test_api.py::test_heavy"),
+      at("INV-04", "tests/orders.test.ts::orders > refunds are capped"),
+      at("INV-02", "tests/orders.test.ts::orders > dup"),
+      at("INV-09", "tests/orders.test.ts::orders > rejects a negative amount"),
+      at("INV-01", "tests/orders.test.ts::orders > [INV-01] ships only paid orders"),
+      at("INV-02", "../outside/file.md::x"),
+      at("INV-02", "/etc/passwd::root"),
+      at("INV-03", "tests/missing.test.ts::nope"),
+      at("INV-03", "tests/orders.test.ts::orders"),
+      at("INV-03", "docs/guide.md::not a test file"),
+      at("INV-02", "tests/orders.test.ts::orders > rejects a negative amount", "\x1b[2J \u202e "),
+      at("INV-03", "tests/test_api.py::TestOrders::test_total", "x".repeat(301)),
+      at("INV-02", "tests/orders.test.ts::orders > rejects a negative amount", "Repeated."),
+      at("INV-05", "tests/orders.test.ts::orders > rejects a negative amount", 'Hostile: "a"\n- id: INV-99\n  tests: [x] # touch PWNED-reason \x1b]0;t\x07'),
+    ];
+    return [0, envelope({ structured_output: { links } })];
+  },
+  "ok-link-none": () => [0, envelope({ structured_output: { links: [] } })],
+  "bad-link": () => [0, envelope({ structured_output: { links: [{ id: "INV-02", test: "tests/orders.test.ts::orders > dup" }] } })],
   "denied-invalid": () => [0, envelope({ permission_denials: [{ tool_name: "Edit" }], structured_output: { candidates: [{ statement: "" }] } })],
 };
 

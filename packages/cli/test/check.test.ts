@@ -1342,12 +1342,12 @@ describe("check is read-only and offline", () => {
       if (name !== "index.ts") expect(text, name).not.toMatch(/\bimport\s*\(/);
     }
     // index.ts loads its command modules lazily. Each dynamic import names one of the
-    // allowed modules, `./doctor.js`, `./analyze.js` or `./propose.js`, the only modules that start a
+    // allowed modules, `./doctor.js`, `./analyze.js`, `./propose.js` or `./link.js`, the only modules that start a
     // process; each is loaded for its own command alone, which the runtime tests below confirm.
     const index = source("index.ts");
     const dynamic = [...index.matchAll(/\bimport\s*\(\s*"([^"]+)"\s*\)/g)].map((m) => m[1]);
     expect(dynamic.length).toBe([...index.matchAll(/\bimport\s*\(/g)].length);
-    for (const spec of dynamic) expect([...allowed, "./doctor.js", "./analyze.js", "./propose.js"], `index.ts imports ${spec}`).toContain(spec);
+    for (const spec of dynamic) expect([...allowed, "./doctor.js", "./analyze.js", "./propose.js", "./link.js"], `index.ts imports ${spec}`).toContain(spec);
     // ./doctor.js is imported exactly once, and only inside the `doctor` branch.
     const doctorImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/doctor\.js"\s*\)/g)];
     expect(doctorImports).toHaveLength(1);
@@ -1372,6 +1372,14 @@ describe("check is read-only and offline", () => {
     const proposeBranchEnd = index.indexOf("\n  }\n", proposeBranch);
     expect(proposeImports[0].index).toBeGreaterThan(proposeBranch);
     expect(proposeImports[0].index).toBeLessThan(proposeBranchEnd);
+    // ./link.js is imported exactly once, and only inside the `link` branch.
+    const linkImports = [...index.matchAll(/\bimport\s*\(\s*"\.\/link\.js"\s*\)/g)];
+    expect(linkImports).toHaveLength(1);
+    const linkBranch = index.indexOf(`if (command === "link") {`);
+    expect(linkBranch).toBeGreaterThan(-1);
+    const linkBranchEnd = index.indexOf("\n  }\n", linkBranch);
+    expect(linkImports[0].index).toBeGreaterThan(linkBranch);
+    expect(linkImports[0].index).toBeLessThan(linkBranchEnd);
     expect(index).not.toMatch(/\brequire\s*\(|\beval\s*\(|new Function/);
   });
 
@@ -1417,7 +1425,7 @@ describe("check is read-only and offline", () => {
     const preload = fileURLToPath(new URL("./fixtures/import-trace.mjs", import.meta.url));
     const registryFile = fileURLToPath(new URL("../../../invariants.yaml", import.meta.url));
     const forbidden = /^node:(child_process|net|http|https|http2|tls|dgram|dns|cluster|worker_threads|inspector)(\/|$)/;
-    const agentModule = (url: string) => url.endsWith("/dist/analyze.js") || url.endsWith("/dist/propose.js") || url.endsWith("/dist/runner.js") || url.endsWith("/dist/doctor.js");
+    const agentModule = (url: string) => url.endsWith("/dist/analyze.js") || url.endsWith("/dist/propose.js") || url.endsWith("/dist/link.js") || url.endsWith("/dist/runner.js") || url.endsWith("/dist/doctor.js");
     const resolved = (args: string[], extraEnv: Record<string, string> = {}) => {
       const trace = join(mkdtempSync(join(tmpdir(), "invariantly-imports-")), "imports.jsonl");
       writeFileSync(trace, "");
@@ -1446,7 +1454,14 @@ describe("check is read-only and offline", () => {
     expect(proposeControl.urls).toContain("node:child_process");
     expect(proposeControl.urls.some((url) => url.endsWith("/dist/propose.js"))).toBe(true);
     expect(proposeControl.urls.some((url) => url.endsWith("/dist/runner.js"))).toBe(true);
-  });
+    // Control: link loads link.js and the runner the same way, and propose does not load link.js.
+    expect(proposeControl.urls.some((url) => url.endsWith("/dist/link.js"))).toBe(false);
+    const linkControl = resolved(["link", join(emptyPath, "missing")], { PATH: emptyPath });
+    expect(linkControl.status).toBe(2);
+    expect(linkControl.urls).toContain("node:child_process");
+    expect(linkControl.urls.some((url) => url.endsWith("/dist/link.js"))).toBe(true);
+    expect(linkControl.urls.some((url) => url.endsWith("/dist/runner.js"))).toBe(true);
+  }, 30_000);
 });
 
 

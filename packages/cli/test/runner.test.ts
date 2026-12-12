@@ -11,6 +11,7 @@ import {
   KILL_GRACE_MS,
   MAX_STDOUT_BYTES,
   RUN_ARGS,
+  RUN_ARGS_LINKS,
   describeFailure,
   exitCodeFor,
   runAgents,
@@ -433,5 +434,108 @@ describe("runner: messages", () => {
 
   it("[INV-16] strips control characters from the CI value", () => {
     expect(describeFailure({ kind: "ci", ci: "\x1b[31mtrue" })[0]).toBe("✖ claude runner: not available in CI (CI=[31mtrue)");
+  });
+});
+
+// Link jobs (`invariantly link`, spec 2026-12-12-link-tests-to-rules, phase 2): the same runner with a
+// second frozen argument list that differs from RUN_ARGS only in the `--json-schema` value.
+describe("runner: link jobs", () => {
+  const link = (extra: object = {}) => ({ id: "INV-03", test: "tests/a.test.ts::a > b", reason: "It asserts the promise.", ...extra });
+  const linksEnvelope = (links: unknown, extra: object = {}) =>
+    JSON.stringify({ type: "result", is_error: false, result: "done", permission_denials: [], structured_output: { links }, ...extra });
+  const linkJobs = (...prompts: string[]) => prompts.map((prompt) => ({ prompt, output: "links" as const }));
+
+  it("[INV-11] RUN_ARGS_LINKS is frozen and equals RUN_ARGS except the --json-schema value, which is the link schema", () => {
+    expect(Object.isFrozen(RUN_ARGS_LINKS)).toBe(true);
+    expect(RUN_ARGS_LINKS).toHaveLength(RUN_ARGS.length);
+    const at = RUN_ARGS.indexOf("--json-schema") + 1;
+    expect(RUN_ARGS_LINKS.indexOf("--json-schema") + 1).toBe(at);
+    RUN_ARGS.forEach((arg, i) => {
+      if (i !== at) expect(RUN_ARGS_LINKS[i], `argument ${i}`).toBe(arg);
+    });
+    expect(RUN_ARGS_LINKS[at]).not.toBe(RUN_ARGS[at]);
+    expect(JSON.parse(RUN_ARGS_LINKS[at]!)).toMatchObject({ type: "object", required: ["links"], additionalProperties: false });
+  });
+
+  it("[INV-11] a link job spawns the path diagnose resolved with exactly RUN_ARGS_LINKS, no shell, the same env object, the prompt on stdin", async () => {
+    const { probe, calls } = fakeProbe();
+    const s = fakeSpawner(succeed(linksEnvelope([link()])));
+    const theEnv = env({ ANTHROPIC_API_KEY: "sentinel-key" });
+    const result = await runAgents(linkJobs("the link prompt"), opts(), deps({ env: theEnv, probe, spawner: s.spawner }));
+    expect(result).toEqual({ ok: true, links: [link()], warnings: [] });
+    expect(calls).toEqual([`stat ${CLAUDE}`, `version ${CLAUDE}`]);
+    const [{ path, args, options }] = s.spawned as [(typeof s.spawned)[number]];
+    expect(path).toBe(CLAUDE);
+    expect(args).toBe(RUN_ARGS_LINKS);
+    expect(options).toEqual({ cwd: CWD, env: theEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+    expect(options.env).toBe(theEnv);
+    expect(s.children[0]!.prompt).toBe("the link prompt");
+    expect(JSON.stringify(result)).not.toContain("sentinel-key");
+  });
+
+  it("[INV-11] a job without output, or with output candidates, still gets exactly RUN_ARGS", async () => {
+    const { probe } = fakeProbe();
+    const s = fakeSpawner(succeed());
+    for (const job of [{ prompt: "p" }, { prompt: "p", output: "candidates" as const }]) {
+      const result = await runAgents([job], opts(), deps({ env: env(), probe, spawner: s.spawner }));
+      expect(result.ok).toBe(true);
+    }
+    expect(s.spawned.map((x) => x.args)).toEqual([RUN_ARGS, RUN_ARGS]);
+    expect(s.spawned.every((x) => x.args === RUN_ARGS)).toBe(true);
+  });
+
+  it("[INV-13] both lists give the same read-only tools and flags", () => {
+    const flags = (list: readonly string[]) => list.filter((_, i) => list[i - 1] !== "--json-schema");
+    expect(flags(RUN_ARGS_LINKS)).toEqual(flags(RUN_ARGS));
+    const at = (list: readonly string[], flag: string) => list[list.indexOf(flag) + 1];
+    expect(at(RUN_ARGS_LINKS, "--tools")).toBe("Read,Grep,Glob");
+    expect(at(RUN_ARGS_LINKS, "--disallowedTools")).toBe("mcp__*");
+    expect(at(RUN_ARGS_LINKS, "--permission-mode")).toBe("dontAsk");
+    expect(at(RUN_ARGS_LINKS, "--setting-sources")).toBe("user");
+  });
+
+  it("[INV-16] rejects an unknown output kind and a run that mixes kinds, before any lookup", async () => {
+    const { probe, calls } = fakeProbe();
+    const s = fakeSpawner(succeed());
+    for (const list of [[{ prompt: "p", output: "rules" }], [{ prompt: "a" }, { prompt: "b", output: "links" }]] as never[]) {
+      const result = await runAgents(list, opts(), deps({ env: env(), probe, spawner: s.spawner }));
+      expect(result.ok === false && result.failure.kind).toBe("bad-options");
+      expect(exitCodeFor(result)).toBe(2);
+    }
+    expect(calls).toEqual([]);
+    expect(s.spawned).toEqual([]);
+  });
+
+  const cases: Array<[string, Behaviour, string, number]> = [
+    ["valid links", succeed(linksEnvelope([link(), link({ id: "INV-04" })])), "ok", 0],
+    ["zero links (valid, not empty)", succeed(linksEnvelope([])), "ok", 0],
+    ["candidates instead of links", succeed(envelope()), "invalid-output", 1],
+    ["a link missing its reason", succeed(linksEnvelope([{ id: "INV-03", test: "a::b" }])), "invalid-output", 1],
+    ["a link with an empty test", succeed(linksEnvelope([link({ test: "" })])), "invalid-output", 1],
+    ["a link with an extra key", succeed(linksEnvelope([link({ path: "/etc/passwd" })])), "invalid-output", 1],
+    ["not JSON", succeed("hello"), "invalid-output", 1],
+    ["permission_denials", succeed(linksEnvelope([link()], { permission_denials: [{ tool_name: "Bash" }] })), "denied-tool", 1],
+    ["exit 1, not logged in", exitWith(1, JSON.stringify({ type: "result", is_error: true, result: "Not logged in · Please run /login" })), "not-signed-in", 2],
+    ["exit 1, other text", exitWith(1, JSON.stringify({ is_error: true, result: "overloaded" })), "agent-error", 2],
+  ];
+  const named = cases.map(([name, behaviour, kind, code]) => ({ name, behaviour, kind, code }));
+  it.each(named)("[INV-16] link job: $name → $kind, exit $code", async ({ behaviour, kind, code }) => {
+    const { probe } = fakeProbe();
+    const s = fakeSpawner(behaviour);
+    const result = await runAgents(linkJobs("p"), opts(), deps({ env: env(), probe, spawner: s.spawner }));
+    expect(result.ok ? "ok" : result.failure.kind).toBe(kind);
+    expect(exitCodeFor(result)).toBe(code);
+    expect(s.spawned).toHaveLength(1);
+    if (!result.ok) expect(result.failure.output).toBe("links");
+  });
+
+  it("[INV-16] names the link format for a link job's schema failure, and keeps the candidate wording otherwise", async () => {
+    const { probe } = fakeProbe();
+    const s = fakeSpawner(succeed(envelope()));
+    const result = await runAgents(linkJobs("p"), opts(), deps({ env: env(), probe, spawner: s.spawner }));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(describeFailure(result.failure)[0]).toBe("✖ claude runner: the agent's output could not be used (does not match the link format)");
+    expect(describeFailure({ kind: "invalid-output", detail: "schema" })[0]).toBe("✖ claude runner: the agent's output could not be used (does not match the candidate format)");
   });
 });

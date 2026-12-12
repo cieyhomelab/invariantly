@@ -111,15 +111,39 @@ export interface CheckOptions {
  * Throws only when the registry, a directory or a test file cannot be read (the CLI turns that into exit 2).
  */
 export async function checkFile(file: string, schema: object, options: CheckOptions = {}): Promise<CheckResult> {
+  return (await checkRegistryText(await readFile(file, "utf8"), file, schema, options)).result;
+}
+
+/**
+ * What `invariantly link` (#108) verifies agent-proposed links against: the same index registry links
+ * resolve against, and the walk's own exclusion predicate as a pure function of a path string.
+ */
+export interface TestScan {
+  index: TestIndex;
+  /** Whether a relative path lies in the scanned test set; never touches the file system. */
+  inTestSet(rel: string): boolean;
+  /** Scanned files with a lexical fault: they supply no coverage. */
+  faulted: ReadonlySet<string>;
+}
+
+/**
+ * `checkFile` on registry text already read from `file`: validates it, scans the tests under `file`'s
+ * directory and links them to the rules. `scan` is present only for a valid registry. Read-only.
+ */
+export async function checkRegistryText(
+  text: string,
+  file: string,
+  schema: object,
+  options: CheckOptions = {},
+): Promise<{ result: CheckResult; scan?: TestScan }> {
   const warnings: Warning[] = [];
   const warn = (warning: Warning): void => {
     warnings.push(warning);
     options.warn?.(warning.message);
   };
-  const text = await readFile(file, "utf8");
   const registry = validateText(text, schema, file);
   const empty = { testFileCount: 0, untested: [], unknownMarkers: [], links: [], linkProblems: [], warnings, linkNotes: new Map<string, string>() };
-  if (!registry.ok) return { ...registry, ...empty };
+  if (!registry.ok) return { result: { ...registry, ...empty } };
 
   const rules = (parse(text) as { rules: { id: string; tests?: string[] }[] }).rules;
   const ids = new Set(rules.map((r) => r.id));
@@ -262,15 +286,18 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
   });
 
   return {
-    ...registry,
-    ok: untested.length === 0 && unknownMarkers.length === 0 && linkProblems.length === 0,
-    testFileCount: found.js.length + pyFiles.length,
-    untested,
-    unknownMarkers,
-    links: [...links.filter((l) => ids.has(l.id)), ...registryLinks],
-    linkProblems,
-    warnings,
-    linkNotes,
+    result: {
+      ...registry,
+      ok: untested.length === 0 && unknownMarkers.length === 0 && linkProblems.length === 0,
+      testFileCount: found.js.length + pyFiles.length,
+      untested,
+      unknownMarkers,
+      links: [...links.filter((l) => ids.has(l.id)), ...registryLinks],
+      linkProblems,
+      warnings,
+      linkNotes,
+    },
+    scan: { index, inTestSet, faulted },
   };
 }
 
