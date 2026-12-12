@@ -27,7 +27,7 @@ The owner answered Q1–Q8 on 2026-12-12. Each answer is in the *Owner answer* c
 
 ## 📝 TLDR
 
-A solo builder (D29) who has approved a registry with `propose` then has to mark a test for every rule by hand before `check` turns green. D32 names this the weakest step of adoption. This spec proposes two things. (1) An optional per-rule `tests` list in `invariants.yaml`, so that a link can live next to the rule instead of as a marker in the test file. `check` counts a registry link exactly as it counts a marker: only when the test exists and is active. A link to a test that does not exist is an error with its own code. (2) `invariantly link [dir] [--json]`, which asks the user's agent CLI, read-only, to propose links for the rules that have no coverage. invariantly itself checks every proposed link against its own test scan. The result goes only to a draft file the owner reviews and copies by hand. Nothing is built until the hand-run measurement below passes.
+A solo builder (D29) who has approved a registry with `propose` then has to mark a test for every rule by hand before `check` turns green. D32 names this the weakest step of adoption. This spec proposes two things. (1) An optional per-rule `tests` list in `invariants.yaml`, so that a link can live next to the rule instead of as a marker in the test file. `check` counts a registry link exactly as it counts a marker: only when the test exists and is active. A link to a test that does not exist is an error with its own code. (2) `invariantly link [dir] [--json]`, which asks the user's agent CLI, read-only, to propose links for the rules that have no coverage. invariantly itself checks every proposed link against its own test scan. The result goes only to a draft file the owner reviews and copies by hand. The `link` command is not built until the hand-run measurement below passes; registry links (phase 1) may be built before it (Q8).
 
 ## 📝 Problem Statement
 
@@ -200,7 +200,7 @@ Return only the JSON your output format asks for. Rules for which you found no t
 
 The tool, not the prompt, enforces existence, activity and uniqueness (step 11). The prompt's job is to keep precision high. Its effect is unmeasured until the measurement below.
 
-## 📝 Measurement plan (gate before any implementation, D32)
+## 📝 Measurement plan (gate before implementing `link`, D32, Q8)
 
 **Goal:** before any code, find out whether an agent with `link-v1` proposes links accurately enough to be worth a command.
 
