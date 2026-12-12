@@ -560,6 +560,62 @@ describe("check with pytest", () => {
     expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
   });
 
+  it.each([
+    ["two terms", `["-m", "not integration and not e2e"]`],
+    ["three terms", `["-m", "not integration and not e2e and not slow"]`],
+    ["parentheses", `["-m", "(not integration) and (not e2e and not slow)"]`],
+    ["outer parentheses, odd whitespace", `["-m", " ( not\\tintegration   and\\nnot e2e ) "]`],
+    ["attached -m", `["-mnot integration and not e2e"]`],
+    ["string addopts", `'-q -m "not integration and not e2e"'`],
+  ])("[INV-07] deselects every mark in a conjunction of `not NAME` terms: %s", async (_label, addopts) => {
+    const marked = (id: string, extra = "") => `${extra}@pytest.mark.invariant("${id}")\ndef test_a(): pass\n`;
+    const three = addopts.includes("slow");
+    const { result, warnings } = await run(["INV-01", "INV-02", "INV-03", "INV-04", "INV-05", "INV-06"], {
+      "pyproject.toml": `[tool.pytest.ini_options]\naddopts = ${addopts}\n`,
+      "tests/test_integration.py": marked("INV-01", "@pytest.mark.integration\n"),
+      "tests/test_e2e.py": marked("INV-02", "@pytest.mark.e2e\n"),
+      "tests/test_module.py": `pytestmark = [pytest.mark.e2e]\n${marked("INV-03")}`,
+      "tests/test_both.py": marked("INV-04", "@pytest.mark.smoke\n@pytest.mark.integration\n"),
+      "tests/test_plain.py": marked("INV-05", "@pytest.mark.smoke\n"),
+      "tests/test_slow.py": marked("INV-06", "@pytest.mark.slow\n"),
+    });
+    expect(warnings).toEqual([]);
+    expect(result.untested.map((r) => `${r.id}:${r.skipped}`)).toEqual([
+      "INV-01:0",
+      "INV-02:0",
+      "INV-03:0",
+      "INV-04:0",
+      ...(three ? ["INV-06:0"] : []),
+    ]);
+    expect(result.links.map((l) => l.id)).toEqual(three ? ["INV-05"] : ["INV-05", "INV-06"]);
+  });
+
+  it.each([
+    ["a positive NAME", "integration"],
+    ["a positive NAME in the conjunction", "smoke and not e2e"],
+    ["or", "not integration or not e2e"],
+    ["or inside parentheses", "not integration and (not e2e or not slow)"],
+    ["not before parentheses", "not (integration and e2e)"],
+    ["double not", "not not integration"],
+    ["a mark with arguments", "not integration(phase=1)"],
+    ["unbalanced parentheses", "(not integration and not e2e"],
+    ["a dangling and", "not integration and"],
+    ["a keyword as NAME", "not and"],
+    ["an empty expression", ""],
+    ["a non-name identifier", "not e2e-slow"],
+    ["an unknown character", "not integration & not e2e"],
+  ])("[INV-07] withholds Python coverage for an -m expression it does not understand: %s", async (_label, expression) => {
+    const { result, warnings } = await run(["INV-01", "INV-02"], {
+      "pyproject.toml": `[tool.pytest.ini_options]\naddopts = ["-m", ${JSON.stringify(expression)}]\n`,
+      "tests/test_a.py": `@pytest.mark.invariant("INV-01")\ndef test_a(): pass\n`,
+      "a.test.ts": `it("[INV-02] still scanned", () => {});`,
+    });
+    expect(result.untested.map((r) => r.id)).toEqual(["INV-01"]);
+    expect(warnings).toEqual([
+      `pyproject.toml: addopts: unsupported -m expression "${expression}" (only "not NAME" terms joined by "and" are supported); Python tests supply no coverage`,
+    ]);
+  });
+
   it("[INV-07] warns about pytest settings check does not evaluate", async () => {
     const { result, warnings } = await run(["INV-01"], {
       "pytest.ini": `[pytest]\npython_functions = check_*\naddopts = --ignore=tests -k smoke\n`,

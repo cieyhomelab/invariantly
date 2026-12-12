@@ -148,7 +148,7 @@ export async function checkFile(file: string, schema: object, options: CheckOpti
     }
     for (const t of scan.tests) {
       if (t.kind !== "test" || t.markers.length === 0) continue;
-      if (pytest!.deselect !== undefined && t.marks.includes(pytest!.deselect)) continue;
+      if (t.marks.some((mark) => pytest!.deselect.includes(mark))) continue;
       if (t.conditional) {
         warn({
           code: "skipif-runtime-condition",
@@ -1263,8 +1263,8 @@ export interface PytestConfig {
   testpaths: string[];
   pythonFiles: string[];
   norecursedirs: string[];
-  /** Mark name deselected by `addopts = -m "not NAME"`. */
-  deselect?: string;
+  /** Mark names deselected by `addopts = -m "not A and not B …"`; empty when there is no `-m`. */
+  deselect: string[];
   /** Settings present that `check` does not evaluate (they may deselect tests). */
   ignored: string[];
 }
@@ -1273,6 +1273,7 @@ const PYTEST_DEFAULTS: PytestConfig = {
   testpaths: [],
   pythonFiles: ["test_*.py", "*_test.py"],
   norecursedirs: ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}"],
+  deselect: [],
   ignored: [],
 };
 
@@ -1334,6 +1335,7 @@ function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
     testpaths: list("testpaths") ?? [],
     pythonFiles: list("python_files") ?? PYTEST_DEFAULTS.pythonFiles,
     norecursedirs: list("norecursedirs") ?? PYTEST_DEFAULTS.norecursedirs,
+    deselect: [],
     ignored: ["python_functions", "python_classes"].filter((key) => settings.has(key)),
   };
   const args = list("addopts") ?? [];
@@ -1350,11 +1352,65 @@ function settingsToConfig(settings: Settings): Omit<PytestConfig, "file"> {
     }
   }
   if (expression !== undefined) {
-    const match = /^\s*not\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(expression);
-    if (!match) throw new ConfigError(`addopts: unsupported -m expression "${expression}" (only "not NAME" is supported)`);
-    config.deselect = match[1];
+    const names = parseDeselectExpression(expression);
+    if (!names) {
+      throw new ConfigError(`addopts: unsupported -m expression "${expression}" (only "not NAME" terms joined by "and" are supported)`);
+    }
+    config.deselect = names;
   }
   return config;
+}
+
+/**
+ * Parses a pytest `-m` expression made only of `not NAME` terms joined by `and`, with optional
+ * parentheses around any group of terms, and returns the deselected mark names. Returns undefined
+ * for every other expression (a positive NAME, `or`, `not not`, `not (…)`, a mark with arguments,
+ * an empty expression): `check` does not guess what pytest would select.
+ *
+ *   conj := term ("and" term)*
+ *   term := "not" NAME | "(" conj ")"
+ */
+function parseDeselectExpression(expression: string): string[] | undefined {
+  // pytest's tokenizer: whitespace separates, parentheses are tokens, an identifier is a run of
+  // `\w : + - . [ ] \ /`. Anything else, or an identifier that is not a plain Python name, fails.
+  const tokens: string[] = [];
+  for (let i = 0; i < expression.length; ) {
+    const c = expression[i]!;
+    if (/\s/.test(c)) i++;
+    else if (c === "(" || c === ")") tokens.push(c), i++;
+    else {
+      const match = /^[\w:+\-.[\]\\/]+/u.exec(expression.slice(i));
+      if (!match) return undefined;
+      tokens.push(match[0]);
+      i += match[0].length;
+    }
+  }
+  const names: string[] = [];
+  let k = 0;
+  const isName = (t: string | undefined): t is string =>
+    t !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(t) && t !== "and" && t !== "or" && t !== "not";
+  const term = (): boolean => {
+    if (tokens[k] === "(") {
+      k++;
+      if (!conj() || tokens[k] !== ")") return false;
+      k++;
+      return true;
+    }
+    if (tokens[k] !== "not" || !isName(tokens[k + 1])) return false;
+    names.push(tokens[k + 1]!);
+    k += 2;
+    return true;
+  };
+  const conj = (): boolean => {
+    if (!term()) return false;
+    while (tokens[k] === "and") {
+      k++;
+      if (!term()) return false;
+    }
+    return true;
+  };
+  if (!conj() || k !== tokens.length) return undefined;
+  return [...new Set(names)];
 }
 
 /** Splits a command line like Python's shlex.split: whitespace, quotes and backslashes. */

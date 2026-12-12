@@ -235,7 +235,7 @@ async function markerReasons(
         }
         for (const t of scan.tests) {
           if (t.kind !== "test" || t.markers.length === 0) continue;
-          if (config?.deselect !== undefined && t.marks.includes(config.deselect)) continue;
+          if (config && t.marks.some((mark) => config!.deselect.includes(mark))) continue;
           for (const id of t.markers) add(id, t.active);
         }
       }

@@ -4,6 +4,10 @@ All notable changes to `@invariantly/cli` are recorded here.
 
 ## Unreleased
 
+### Fixed
+
+- **`check` understands pytest `-m` expressions that combine several `not NAME` terms** (fixes [#102](https://github.com/invariantly-dev/invariantly/issues/102)). An `addopts` such as `-m "not integration and not e2e"` made `check` warn `pytest-config-invalid` and drop all Python coverage, because only a single `-m "not NAME"` was understood. An `-m` expression made only of `not NAME` terms joined by `and`, with optional parentheses and any whitespace, now deselects every named mark: a test that carries any of them, on itself, its class or its module, does not count as active, exactly as with a single `not NAME`. Any other expression (a positive `NAME`, `or`, `not (…)`, a mark with arguments) still warns `pytest-config-invalid` and withholds all Python coverage; its message now reads `only "not NAME" terms joined by "and" are supported`. `check --base` reads the pytest configuration with the same parser. Rule INV-07 guards it; `check.ts` is a contract path. The registry format, the exit codes and `check --json` are unchanged.
+
 ## 0.0.5 — 2026-12-12
 
 **Two new agent commands, `analyze` and `propose`.** Both run the `claude` CLI that you installed and signed in to yourself. invariantly does not install it, does not sign it in, does not choose how it authenticates and never reads its credentials. Both commands stop before looking for `claude` when `CI` is set, so they never run in CI. Repository content goes to the model provider through your own CLI, and you are responsible for staying within your own agreement with the provider. `validate`, `check` and `doctor` behave as in 0.0.4: the registry format (`version: 0`), the exit-code meanings and `check --json` (`schemaVersion: 1`) are unchanged, and none of them loads the agent code. `invariantly doctor` ([#75](https://github.com/invariantly-dev/invariantly/pull/75)) shipped in 0.0.4 and is unchanged; `analyze` and `propose` start only the `claude` that it finds.
