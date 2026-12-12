@@ -1,7 +1,7 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { access, lstat, open, readdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,7 @@ import {
   normaliseStatement,
   propose,
   readRegistry,
+  sourceNotes,
   type DraftHandle,
   type ProposeDeps,
 } from "../src/propose.js";
@@ -259,8 +260,11 @@ describe("ids", () => {
 });
 
 describe("statement normalisation and filter", () => {
-  it("[INV-19] normalises spaces, Unicode form, control characters and one trailing period, and keeps case (#98)", () => {
-    expect(normaliseStatement("  Every order is paid   before\tit ships. ")).toBe("Every order is paid before it ships");
+  it("[INV-19] normalises outer spaces, line breaks, Unicode form, control characters and one trailing period, and keeps case and inner spaces (#98, #104)", () => {
+    expect(normaliseStatement("  Every order is paid before\tit ships. ")).toBe("Every order is paid before it ships");
+    expect(normaliseStatement("Every order\r\nis paid\nbefore it ships.")).toBe("Every order is paid before it ships");
+    expect(normaliseStatement('Accept "A  B".')).toBe('Accept "A  B"');
+    expect(normaliseStatement('Accept "A  B".')).not.toBe(normaliseStatement('Accept "A B".'));
     expect(normaliseStatement("Every order is paid before it ships")).toBe("Every order is paid before it ships");
     expect(normaliseStatement("EVERY order is PAID")).toBe("EVERY order is PAID");
     expect(normaliseStatement('The JSON field "ID" is required.')).not.toBe(normaliseStatement('The JSON field "id" is required.'));
@@ -280,11 +284,11 @@ describe("statement normalisation and filter", () => {
     const r = await run(
       root,
       agentReturns([
-        candidate("  Every order is paid   before it ships"),
+        candidate("  Every order is paid before it ships "),
         candidate("Refunds never exceed the amount paid."),
         candidate("A draft is never overwritten."),
         candidate("Admins alone can delete a project."),
-        candidate("A draft  is never overwritten"),
+        candidate("A draft is never overwritten"),
         candidate("Exports keep their order."),
       ]),
       { json: true },
@@ -314,6 +318,27 @@ describe("statement normalisation and filter", () => {
     expect(draftOf(root).rules.map((rule) => rule.statement)).toEqual(["Kept."]);
   });
 
+  it("[INV-19] keeps two statements that differ only in inner spacing, each written exactly (#104 reproduction)", async () => {
+    const root = repo();
+    const r = await run(root, agentReturns([candidate('Accept "A  B".'), candidate('Accept "A B".')]), { json: true });
+    expect(r.exitCode).toBe(0);
+    const doc = JSON.parse(r.stdout[0]!) as { candidates: Candidate[]; warnings: string[] };
+    expect(doc.warnings).toEqual([]);
+    expect(draftOf(root).rules.map((rule) => [rule.id, rule.statement])).toEqual([
+      ["INV-01", 'Accept "A  B".'],
+      ["INV-02", 'Accept "A B".'],
+    ]);
+  });
+
+  it("[INV-19] inner spacing does not cover a registry rule; the same text with other outer spaces or line breaks does (#104)", async () => {
+    const root = repo({ "invariants.yaml": registryText([{ id: "INV-01", statement: 'Accept "A B".' }]) });
+    const r = await run(root, agentReturns([candidate('Accept "A  B".'), candidate(' Accept\n"A B" ')]), { json: true });
+    expect(r.exitCode).toBe(0);
+    const doc = JSON.parse(r.stdout[0]!) as { candidates: Candidate[]; warnings: string[] };
+    expect(doc.warnings).toEqual(["statement-covered: candidate 2: same statement as INV-01 in invariants.yaml; dropped"]);
+    expect(draftOf(root).rules.map((rule) => [rule.id, rule.statement])).toEqual([["INV-02", 'Accept "A  B".']]);
+  });
+
   it("[INV-19] keeps two statements that differ only in case: case can change a promise (#98 reproduction a)", () => {
     const input = [candidate('The JSON field "ID" is required.'), candidate('The JSON field "id" is required.')];
     const result = filterCandidates(input, undefined, (c) => input.indexOf(c) + 1);
@@ -322,9 +347,9 @@ describe("statement normalisation and filter", () => {
     expect(result.removed).toEqual({ covered: 0, repeated: 0, empty: 0, tooLong: 0 });
   });
 
-  it("[INV-19] a registry rule that differs only in case does not cover a candidate; spaces and a trailing period still do (#98)", async () => {
+  it("[INV-19] a registry rule that differs only in case does not cover a candidate; outer spaces and a trailing period still do (#98)", async () => {
     const root = repo({ "invariants.yaml": registryText([{ id: "INV-01", statement: 'The JSON field "ID" is required.' }]) });
-    const r = await run(root, agentReturns([candidate('The JSON field "id" is required.'), candidate('The JSON  field "ID" is required')]), { json: true });
+    const r = await run(root, agentReturns([candidate('The JSON field "id" is required.'), candidate(' The JSON field "ID" is required ')]), { json: true });
     expect(r.exitCode).toBe(0);
     const doc = JSON.parse(r.stdout[0]!) as { candidates: Candidate[]; warnings: string[] };
     expect(doc.warnings).toEqual(["statement-covered: candidate 2: same statement as INV-01 in invariants.yaml; dropped"]);
@@ -458,7 +483,7 @@ describe("the draft", () => {
     expect(parse(text)).toEqual(data);
     expect(data.version).toBe(0);
     expect(data.rules.map((r) => r.id)).toEqual(["INV-01", "INV-02"]);
-    expect(data.rules[0]!.statement).toBe('Say "hi": # not a comment - id: INV-99 - id: INV-98 end');
+    expect(data.rules[0]!.statement).toBe('Say "hi": # not a comment - id: INV-99  - id: INV-98 end');
     expect(data.rules[0]!.rationale).toBe("#- id: INV-97ok");
     for (const line of text.split("\n")) {
       if (line.trim() === "") continue;
@@ -471,6 +496,63 @@ describe("the draft", () => {
     expect(comments.find((l) => l.startsWith("  # evidence: eee"))).toBe(`  # evidence: ${"e".repeat(199)}…`);
     expect(text).not.toMatch(/[\u2028\u2029\uFEFF\u0085\x1b\u202e]/);
     expect(validateText(text, SCHEMA, DRAFT)).toEqual({ file: DRAFT, ok: true, ruleCount: 2, problems: [] });
+    expect(checkDraft(text, data, [], SCHEMA)).toEqual([]);
+  });
+
+  it("[INV-19] writes statement, source and rationale with their inner spaces; only outer spaces, line breaks, tabs and controls change (#104)", async () => {
+    const root = repo({ "docs/a  b.md": "x\n" });
+    const r = await run(root, agentReturns([candidate(' Keep  "two  spaces"\there.\n', { source: "docs/a  b.md", rationale: "Users  rely\r\non it.\x1b[0m " })]));
+    expect(r.exitCode, r.stderr.join("\n")).toBe(0);
+    expect(draftOf(root).rules[0]).toEqual({ id: "INV-01", statement: 'Keep  "two  spaces" here.', source: "docs/a  b.md", rationale: "Users  rely on it.", status: "proposed" });
+    expect(r.stderr.filter((l) => l.startsWith("⚠"))).toEqual([]);
+  });
+
+  it("[INV-19] round trip: the statement read back from the draft equals the cleaned input (#104)", async () => {
+    const inputs = ['Accept "A  B".', "  lead and trail  ", "tab\there, CRLF\r\nthere", "a\x1b[31m red \u202e  b", "Café  opens.", "  - id: INV-99  # x", "no", "trailing period."];
+    for (const input of inputs) {
+      const root = repo();
+      const r = await run(root, agentReturns([candidate(input)]));
+      expect(r.exitCode, JSON.stringify(input)).toBe(0);
+      const read = draftOf(root).rules;
+      expect(read, JSON.stringify(input)).toHaveLength(1);
+      expect(read[0]!.statement, JSON.stringify(input)).toBe(cleanValue(input));
+    }
+  });
+
+  it("[INV-19] a rule kept with a source-missing or source-unverified warning has a comment line right above it; --json is unchanged", async () => {
+    const root = repo({ "real/target.md": "x\n" });
+    symlinkSync(join(root, "real"), join(root, "linked"));
+    const input = [candidate("Missing.", { source: "docs/none.md:3" }), candidate("Linked.", { source: "linked/target.md" }), candidate("Found.")];
+    const r = await run(root, agentReturns(input), { json: true });
+    expect(r.exitCode).toBe(0);
+    const doc = JSON.parse(r.stdout[0]!) as Record<string, unknown> & { warnings: string[] };
+    expect(Object.keys(doc)).toEqual(["schemaVersion", "promptVersion", "candidates", "warnings"]);
+    expect(doc.warnings).toEqual([
+      'source-missing: candidate 1: source "docs/none.md:3" was not found in the repository; kept',
+      'source-unverified: candidate 2: source "linked/target.md" goes through a symbolic link; not followed',
+    ]);
+    const lines = readFileSync(join(root, DRAFT), "utf8").split("\n");
+    const above = (id: string) => lines[lines.indexOf(`  - id: ${id}`) - 1];
+    expect(above("INV-01")).toBe("  # source not found in the repository");
+    expect(above("INV-02")).toBe("  # source not verified: symbolic link");
+    expect(above("INV-03")).toBe("  # evidence: README.md:1 quoted");
+    expect(lines.filter((l) => l.includes("# source not"))).toHaveLength(2);
+    expect(draftOf(root).rules.map((rule) => rule.source)).toEqual(["docs/none.md:3", "linked/target.md", "README.md"]);
+  });
+
+  it("[INV-19] sourceNotes recovers each kept candidate's source warning, an unchecked one with its code", () => {
+    const c = [candidate("One.", { source: "a.md" }), candidate("Two.", { source: "b.md" }), candidate("Three.", { source: "c (x).md" }), candidate("Four.")];
+    const warnings = [
+      'source-missing: candidate 1: source "a.md" was not found in the repository; kept',
+      'source-unverified: candidate 2: source "b.md" goes through a symbolic link; not followed',
+      'source-unverified: candidate 3: source "c (x).md" could not be checked (EACCES); kept',
+      'source-missing: candidate 9: source "README.md" was not found in the repository; kept',
+    ];
+    const notes = sourceNotes(c, warnings, (x) => c.indexOf(x) + 1);
+    expect([...notes.values()]).toEqual([{ kind: "missing" }, { kind: "symlink" }, { kind: "unchecked", code: "EACCES" }]);
+    expect(notes.has(c[3]!)).toBe(false);
+    const { text, data } = buildDraft(c, undefined, "v", notes);
+    expect(text).toContain("  # source not verified: could not be checked (EACCES)\n  - id: INV-03\n");
     expect(checkDraft(text, data, [], SCHEMA)).toEqual([]);
   });
 
@@ -490,6 +572,8 @@ describe("the draft", () => {
 
   it("cleans values and comment text without line separators", () => {
     expect(cleanValue("a\u2028b\u2029c\uFEFFd\x1b[31me")).toBe("abcde");
+    expect(cleanValue("  a  b\t\tc\r\nd\re\nf\x1b]0;title\x07g\u202eh\x00i  ")).toBe("a  b  c d e fghi");
+    expect(commentText("a  b")).toBe("a b");
     expect(cleanValue("v".repeat(3_000))).toBe("v".repeat(3_000));
     expect(commentText("x\ny\u2028z")).toBe("x yz");
     expect(Array.from(commentText("c".repeat(500)))).toHaveLength(200);
@@ -519,8 +603,10 @@ describe("the draft", () => {
   it("[INV-19] the step-11 checker rejects a draft with two rules that have the same statement (#98)", () => {
     const same = buildDraft([candidate("Same."), candidate("Other."), candidate("Same.")], undefined, "v");
     expect(checkDraft(same.text, same.data, [], SCHEMA)).toEqual([{ path: "/rules/2/statement", message: "same statement as /rules/0/statement" }]);
-    const cosmetic = buildDraft([candidate("Same  words."), candidate("Same words")], undefined, "v");
+    const cosmetic = buildDraft([candidate("Same words."), candidate("Same words")], undefined, "v");
     expect(checkDraft(cosmetic.text, cosmetic.data, [], SCHEMA)).toEqual([{ path: "/rules/1/statement", message: "same statement as /rules/0/statement" }]);
+    const spaced = buildDraft([candidate("Same  words."), candidate("Same words")], undefined, "v");
+    expect(checkDraft(spaced.text, spaced.data, [], SCHEMA)).toEqual([]);
     const cased = buildDraft([candidate('Field "ID".'), candidate('Field "id".')], undefined, "v");
     expect(checkDraft(cased.text, cased.data, [], SCHEMA)).toEqual([]);
   });

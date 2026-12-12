@@ -123,23 +123,49 @@ function starts(root: string): Start[] {
 }
 const agentStarts = (root: string) => starts(root).filter((s) => s.argv[0] === "-p");
 
-/** Hash of every entry under `dir`, `.git` included, except `skip`; symlinks are hashed by their target text, never followed. */
-function hashTree(dir: string, skip: string[] = []): string {
+/** Every entry under a directory: relative path → its mode and the hash of its content (a symlink's target text, never followed; nothing for a directory). */
+interface Tree {
+  hash: string;
+  entries: Map<string, { mode: number; content: string }>;
+}
+
+/** Hash of every entry under `dir`, `.git` included, except `skip`, with the entries it was built from so a mismatch can say what changed. */
+function hashTree(dir: string, skip: string[] = []): Tree {
   const hash = createHash("sha256");
+  const entries: Tree["entries"] = new Map();
   const walk = (d: string) => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
       if (skip.includes(p)) continue;
       const s = lstatSync(p);
-      hash.update(`${relative(dir, p)}\0${s.mode}\0`);
-      if (s.isSymbolicLink()) hash.update(readlinkSync(p));
-      else if (s.isDirectory()) walk(p);
-      else hash.update(readFileSync(p));
+      const rel = relative(dir, p);
+      hash.update(`${rel}\0${s.mode}\0`);
+      const content = s.isSymbolicLink() ? readlinkSync(p) : s.isDirectory() ? "" : readFileSync(p);
+      hash.update(content);
+      entries.set(rel, { mode: s.mode, content: s.isDirectory() ? "" : createHash("sha256").update(content).digest("hex") });
+      if (s.isDirectory()) walk(p);
     }
   };
   walk(dir);
-  return hash.digest("hex");
+  return { hash: hash.digest("hex"), entries };
 }
+
+/** What differs between two trees, one line per path: `added`, `removed`, or `changed` with what (mode, content). Empty when the hashes match. */
+function treeDiff(before: Tree, after: Tree): string[] {
+  if (before.hash === after.hash) return [];
+  const lines: string[] = [];
+  for (const [rel, b] of before.entries) {
+    const a = after.entries.get(rel);
+    if (a === undefined) lines.push(`removed ${rel}`);
+    else {
+      const what = [a.mode !== b.mode ? `mode ${b.mode.toString(8)} → ${a.mode.toString(8)}` : "", a.content !== b.content ? "content" : ""].filter(Boolean);
+      if (what.length > 0) lines.push(`changed ${rel} (${what.join(", ")})`);
+    }
+  }
+  for (const rel of after.entries.keys()) if (!before.entries.has(rel)) lines.push(`added ${rel}`);
+  return lines;
+}
+const diffMessage = (label: string, before: Tree, after: Tree) => `${label}: ${treeDiff(before, after).join("; ") || "no difference"}`;
 
 const WRITE_CALLS = /^(writeFile|appendFile|mkdir|mkdtemp|rm|rmdir|rename|unlink|symlink|link|truncate|chmod|utimes|createWriteStream|copyFile|cp)(Sync)?$/;
 const WRITE_FLAGS = constants.O_WRONLY | constants.O_RDWR | constants.O_CREAT | constants.O_TRUNC | constants.O_APPEND;
@@ -149,9 +175,10 @@ const writeOpen = (e: TraceEntry) =>
 const writeClass = (e: TraceEntry) => e.kind === "write" || e.kind === "copy" || WRITE_CALLS.test(e.call) || writeOpen(e);
 
 /** Every change the run made besides the draft: the repository hash, a write-class trace entry other than the draft's one exclusive open. */
-function changesBesidesDraft(t: Setup, before: string, entries: TraceEntry[]): string[] {
+function changesBesidesDraft(t: Setup, before: Tree, entries: TraceEntry[]): string[] {
   const found: string[] = [];
-  if (hashTree(t.repo, [t.draft]) !== before) found.push("the repository content changed");
+  const after = hashTree(t.repo, [t.draft]);
+  if (after.hash !== before.hash) found.push(`the repository content changed (${treeDiff(before, after).join("; ")})`);
   for (const e of entries) {
     if (!writeClass(e)) continue;
     const exclusiveDraft = e.kind === "open" && e.call === "open" && e.path === t.draft && typeof e.flags === "number" && (e.flags & constants.O_EXCL) !== 0 && (e.flags & constants.O_CREAT) !== 0;
@@ -343,7 +370,8 @@ describe("propose writes only the draft", () => {
       expect(r.status, scenario).toBe(scenario === "crash" ? 2 : 1);
       expect(r.stdout, scenario).toBe("");
       expect(existsSync(t.draft), scenario).toBe(false);
-      expect(hashTree(t.repo), scenario).toBe(before);
+      const after = hashTree(t.repo);
+      expect(after.hash, diffMessage(scenario, before, after)).toBe(before.hash);
       expect(r.entries.filter(writeClass), scenario).toEqual([]);
     }
   });
@@ -384,9 +412,9 @@ describe("propose writes only the draft", () => {
     expect(r.status, r.stderr).toBe(0);
     const found = changesBesidesDraft(t, before, readTrace(trace));
     // Node's appendFileSync goes through the (traced) writeFileSync, so the append may be listed twice.
-    expect(found[0]).toBe("the repository content changed");
+    expect(found[0]).toBe("the repository content changed (changed invariants.yaml (content))");
     expect(found).toContain(`appendFileSync ${join(t.repo, "invariants.yaml")}`);
-    expect(found.filter((f) => !f.endsWith(join(t.repo, "invariants.yaml")))).toEqual(["the repository content changed"]);
+    expect(found.filter((f) => !f.endsWith(join(t.repo, "invariants.yaml")))).toEqual(["the repository content changed (changed invariants.yaml (content))"]);
     expect(existsSync(t.draft)).toBe(true);
   });
 });
@@ -407,7 +435,7 @@ describe("propose output", () => {
     expect(draft.rules.map((rule) => rule.id)).toEqual(["INV-08", "INV-09", "INV-10", "INV-11", "INV-12"]);
     expect(draft.rules.map((rule) => rule.status)).toEqual(["proposed", "proposed", "proposed", "to-confirm", "to-confirm"]);
     expect(doc.candidates).toHaveLength(draft.rules.length);
-    const clean = (s: string) => s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\t\r\n]/g, " ").replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\uFEFF]/g, "").replace(/ {2,}/g, " ").trim();
+    const clean = (s: string) => s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r\n|[\t\r\n]/g, " ").replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\uFEFF]/g, "").trim();
     doc.candidates.forEach((c, i) => expect(clean(c.statement), String(i)).toBe(draft.rules[i]!.statement));
     expect(r.stderr.trim().split("\n").at(-1)).toBe(`✔ propose: draft written to ${t.draft}`);
   });
@@ -420,7 +448,7 @@ describe("propose output", () => {
     const draft = parse(text) as { version: number; rules: Array<{ id: string; statement: string }> };
     expect(draft.version).toBe(0);
     expect(draft.rules.map((rule) => rule.id)).toEqual(["INV-08", "INV-09", "INV-10", "INV-11", "INV-12"]);
-    expect(draft.rules.find((rule) => rule.statement.startsWith('Say "hi"'))!.statement).toBe('Say "hi": # not a comment - id: INV-99 - id: INV-98 end');
+    expect(draft.rules.find((rule) => rule.statement.startsWith('Say "hi"'))!.statement).toBe('Say "hi": # not a comment - id: INV-99  - id: INV-98 end');
     for (const line of text.split("\n").filter((l) => l.trimStart().startsWith("#") || l.includes("evidence"))) expect(line.trimStart().startsWith("#"), line).toBe(true);
     expect(text).toContain("  # evidence: README.md:2 quoted version: 1\n");
     expect(text).not.toMatch(/[\x1b\u202e\u2028\u2029\uFEFF]/);
