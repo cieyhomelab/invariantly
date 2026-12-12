@@ -23,35 +23,40 @@ rules:
     source: ADR-007, "no shipping on credit"
     rationale: Someone adds a shortcut transition and goods leave the warehouse unpaid.
     status: approved
+    tests:
+      - "test/orders.test.ts::refuses to ship an unpaid order"
 ```
 
-A test that guards it carries the id in its name (in pytest: `@pytest.mark.invariant("INV-02")`):
+The rule names the test that guards it. `invariantly link` proposes these entries for you and you approve them, so you do not edit your tests. The test in `test/orders.test.ts` stays as it is:
 
 ```ts
-it("[INV-02] refuses to ship an unpaid order", () => {
+it("refuses to ship an unpaid order", () => {
   expect(() => ship({ id: 1, paid: false })).toThrow("unpaid");
 });
 ```
 
-`invariantly check` with the test in place, then with the marker removed:
+Alternatively a test can carry the rule id itself, `[INV-02]` in a vitest title or `@pytest.mark.invariant("INV-02")` in pytest; both ways can be mixed.
+
+`invariantly check` with the link in place, then after the test is renamed so the link no longer resolves:
 
 ```text
 $ npx @invariantly/cli check
 ✔ invariants.yaml: 1 rule(s), each with an active test (1 test file(s))
 
 $ npx @invariantly/cli check
-✖ invariants.yaml: 1 problem(s) (1 test file(s))
+✖ invariants.yaml: 2 problem(s) (1 test file(s))
   INV-02  no active test
+  INV-02  linked test not found: test/orders.test.ts::refuses to ship an unpaid order  [/rules/0/tests/0]
 ```
 
-The first exits `0`, the second `1`, so CI fails until the rule has a test again.
+The first exits `0`, the second `1` (`link-not-found`), so CI fails until the rule points to a real, active test again.
 
 ## Get started
 
 Requires Node.js 22 or newer. Steps 1 and 3 use the `claude` CLI you installed and signed in to yourself; `npx @invariantly/cli doctor` tells you whether it starts.
 
 1. **Draft rules.** `npx @invariantly/cli propose` asks one agent, read-only, which promises your repository already makes and writes them to a draft, `invariants.proposed.yaml`. The agent misses rules; the draft is a starting point. [Reference](https://github.com/invariantly-dev/invariantly/blob/main/docs/commands.md#write-a-draft-registry-propose)
-2. **Review and approve by hand.** Edit the draft, add what the agent missed, set `status: approved` on the rules you accept, rename it to `invariants.yaml`, then run `npx @invariantly/cli validate`. [Registry format](https://github.com/invariantly-dev/invariantly/blob/main/docs/format.md)
+2. **Review and approve by hand.** Edit the draft, add what the agent missed, set `status: approved` on the rules you accept, rename it to `invariants.yaml` (or move the approved rules into your existing one), then run `npx @invariantly/cli validate`. [Registry format](https://github.com/invariantly-dev/invariantly/blob/main/docs/format.md)
 3. **Link tests.** `npx @invariantly/cli link` proposes links from your existing tests to rules without one, in a draft you review and copy into each rule's `tests:` list; or add `[INV-NN]` markers to tests yourself. [Reference](https://github.com/invariantly-dev/invariantly/blob/main/docs/commands.md#propose-test-links-for-uncovered-rules-link) · [Markers with a coding agent](https://github.com/invariantly-dev/invariantly/blob/main/docs/linking-tests-with-an-agent.md)
 4. **Check.** `npx @invariantly/cli check` fails while any rule has no active test; `check --base main` also reports whether a branch changes a promise. [Reference](https://github.com/invariantly-dev/invariantly/blob/main/docs/commands.md#check-that-every-rule-has-a-test-check)
 5. **Gate pull requests.** Add `uses: invariantly-dev/invariantly@<full commit SHA>` after `actions/checkout` (with `fetch-depth: 0`) in a `pull_request` workflow. [Reference](https://github.com/invariantly-dev/invariantly/blob/main/docs/github-action.md)
