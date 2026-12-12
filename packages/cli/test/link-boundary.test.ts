@@ -517,12 +517,17 @@ describe("link output", () => {
     expect(r.status, r.stderr).toBe(0);
     const text = readFileSync(t.draft, "utf8");
     const hex = createHash("sha256").update(readFileSync(committedPrompt)).digest("hex").slice(0, 12);
-    expect(text.split("\n").slice(0, 4)).toEqual([
+    expect(text.split("\n").slice(0, 8)).toEqual([
       `# Draft test links written by \`invariantly link\`, prompt link-v1+${hex}.`,
       "# This is not a registry. invariantly checked that each test exists and is active; it did not check",
       "# that the test fails when the rule is broken. Keep a link only if you agree with its reason.",
-      "# Copy the links you accept into the rule's `tests:` list in invariants.yaml, then run `invariantly check`.",
+      "# For each link you accept, copy only the value of `test`, as a string, into that rule's `tests:` list",
+      "# in invariants.yaml; `reason` stays here in the draft for review. For example, in invariants.yaml:",
+      "#   tests:",
+      '#     - "tests/orders.test.ts::orders > rejects a negative amount"',
+      "# Then run `invariantly check`.",
     ]);
+    expect(text.split("\n")[8]).toBe("links:");
     expect(text).toContain("no_test_found: [ INV-04, INV-06 ]\n");
     expect(text).not.toMatch(/[\x1b\u202e\u2028\u2029\ufeff]/);
     expect(Object.keys(parse(text) as object)).toEqual(["links", "no_test_found"]);
@@ -535,6 +540,9 @@ describe("link output", () => {
     const out = r.stdout.trimEnd().split("\n");
     expect(out[0]).toMatch(new RegExp(`^Draft test links written to ${t.draft.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: 3 link\\(s\\) for 3 rule\\(s\\), prompt link-v1\\+[0-9a-f]{12}$`));
     expect(out.slice(1, 4)).toEqual(["  INV-02", "    tests/orders.test.ts::orders > rejects a negative amount", "      It asserts the promise on the result."]);
+    expect(out).toContain(
+      "  - Keep a link only if you agree with its reason. For each link you accept, copy only the value of `test`, as a string, into the rule's `tests:` list in invariants.yaml; `reason` stays in the draft for review.",
+    );
     expect(out.at(-1)).toBe("No test found for: INV-04, INV-06");
     expect(r.stderr.split("\n").filter((l) => l.startsWith("⚠ "))).toEqual(KEPT_WARNINGS.map((w) => `⚠ ${w}`));
     expect(r.stdout).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/);

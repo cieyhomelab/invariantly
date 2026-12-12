@@ -158,7 +158,11 @@ export const MESSAGES = {
     `Draft test links written by \`invariantly link\`, prompt ${printable(promptVersion, 200)}.`,
     "This is not a registry. invariantly checked that each test exists and is active; it did not check",
     "that the test fails when the rule is broken. Keep a link only if you agree with its reason.",
-    "Copy the links you accept into the rule's `tests:` list in invariants.yaml, then run `invariantly check`.",
+    "For each link you accept, copy only the value of `test`, as a string, into that rule's `tests:` list",
+    "in invariants.yaml; `reason` stays here in the draft for review. For example, in invariants.yaml:",
+    "  tests:",
+    '    - "tests/orders.test.ts::orders > rejects a negative amount"',
+    "Then run `invariantly check`.",
   ],
   noTestFound: (ids: readonly string[]) => `No test found for: ${ids.length === 0 ? "none" : ids.join(", ")}`,
 };
@@ -318,7 +322,7 @@ function humanReport(draft: string | undefined, promptVersion: string, ordered: 
       "",
       "This is a draft to review, not a registry:",
       "  - invariantly checked that each test exists and is active, not that it fails when the rule is broken.",
-      "  - Keep a link only if you agree with its reason, and copy it into the rule's tests: list in invariants.yaml.",
+      "  - Keep a link only if you agree with its reason. For each link you accept, copy only the value of `test`, as a string, into the rule's `tests:` list in invariants.yaml; `reason` stays in the draft for review.",
       "  - Then run `invariantly check` and delete the draft. Nothing else in the repository was changed.",
     );
   } else {
