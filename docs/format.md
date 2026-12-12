@@ -42,7 +42,7 @@ Required for every rule: `id` (`INV-` plus at least two digits, unique), `statem
 | `statement` | yes | The promise, in one sentence a person can check. Describe the promise, not the current shape of the code. |
 | `source` | yes | Where the promise comes from: a decision, a spec, a README section, or code. |
 | `rationale` | yes | What goes wrong if the promise is broken. |
-| `status` | no | `approved` (a person accepted it), `proposed` (not reviewed yet, the default), `to-confirm` (inferred from code; may describe a bug). |
+| `status` | no | `approved` (a person accepted it), `proposed` (not reviewed yet, the default), `to-confirm` (inferred from code; may describe a bug). `status` is information for people and does not change the result of `check`. |
 | `check` | no | `example`, `integration`, `architecture`, `graph`, `property` or `stateful`. |
 | `components` | no | Paths or component names the rule watches. |
 | `tests` | no | Tests that guard the rule, as a list of unique [test identifiers](#test-identifiers) (`<file>::<name>`). `invariantly check` counts an active linked test exactly like a marker. Supported since 0.0.7 (see [Changes within version 0](#changes-within-version-0)). |
