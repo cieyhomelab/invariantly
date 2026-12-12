@@ -23,13 +23,13 @@ Version 0 is a draft and may change before 1.0. A breaking change (removing or r
 | `status` | no | `approved` (a person accepted it), `proposed` (not reviewed yet, the default), `to-confirm` (inferred from code; may describe a bug). |
 | `check` | no | `example`, `integration`, `architecture`, `graph`, `property` or `stateful`. |
 | `components` | no | Paths or component names the rule watches. |
-| `tests` | no | Tests that guard the rule, as a list of unique [test identifiers](#test-identifiers) (`<file>::<name>`). `invariantly check` counts an active linked test exactly like a marker. Needs a CLI later than 0.0.6 (see [Changes within version 0](#changes-within-version-0)). |
+| `tests` | no | Tests that guard the rule, as a list of unique [test identifiers](#test-identifiers) (`<file>::<name>`). `invariantly check` counts an active linked test exactly like a marker. Supported since 0.0.7 (see [Changes within version 0](#changes-within-version-0)). |
 
 ## Changes within version 0
 
 | Change | Approved in place | Registries before the change | Older CLIs |
 |---|---|---|---|
-| New optional rule field `tests` (registry links, see [Test identifiers](#test-identifiers)) | yes, by a maintainer, in [#110](https://github.com/invariantly-dev/invariantly/pull/110) (2026-12) | stay valid and mean the same | `@invariantly/cli` 0.0.6 and earlier, and a GitHub Action pinned to them, report a registry that uses `tests` as invalid (`unknown field "tests"`, exit `1`). Use a CLI and Action released after 0.0.6. |
+| New optional rule field `tests` (registry links, see [Test identifiers](#test-identifiers)) | yes, by a maintainer, in [#110](https://github.com/invariantly-dev/invariantly/pull/110) (2026-12) | stay valid and mean the same | `@invariantly/cli` 0.0.6 and earlier, and a GitHub Action pinned to them, report a registry that uses `tests` as invalid (`unknown field "tests"`, exit `1`). Registry links are supported since 0.0.7. |
 
 ## Linking tests to rules
 
