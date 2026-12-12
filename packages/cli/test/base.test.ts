@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BaseRefError, compareWithBase, matchContractPath, type ContractReason } from "../src/base.js";
+import { QUIET_GIT_ENV } from "./quiet-git.js";
 
 // Fixture repositories are built with the real git binary; `check --base` itself never runs git.
 const schema = JSON.parse(readFileSync(new URL("../../../schema/invariants.v0.schema.json", import.meta.url), "utf8")) as object;
@@ -21,14 +22,8 @@ const env = {
   GIT_COMMITTER_EMAIL: "t@example.invalid",
   GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
-  // Newer git starts background auto-maintenance after `git commit`; it creates and deletes
-  // .git/objects/maintenance.lock (and may repack) while the [INV-05] test hashes the fixture,
-  // which made it flaky (ENOENT). Turn it off for every fixture git call so .git stays still.
-  GIT_CONFIG_COUNT: "2",
-  GIT_CONFIG_KEY_0: "maintenance.auto",
-  GIT_CONFIG_VALUE_0: "false",
-  GIT_CONFIG_KEY_1: "gc.auto",
-  GIT_CONFIG_VALUE_1: "0",
+  // Background maintenance off for every fixture git call (see quiet-git.ts).
+  ...QUIET_GIT_ENV,
 };
 
 const git = (cwd: string, ...args: string[]) => {

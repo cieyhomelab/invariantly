@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { RUN_ARGS } from "../dist/runner.js";
 import { expectEnvPassedUnchanged } from "./env-unchanged.js";
+import { quietRepo } from "./quiet-git.js";
 
 // Integration tests of the claude runner against the built `dist/`, with a fake
 // `claude` (fixtures/fake-claude.mjs) and a harness (fixtures/run-runner.mjs) run under
@@ -81,6 +82,7 @@ function setup(scenario: { default?: string; byPrompt?: Record<string, string>; 
     return r.stdout;
   };
   git("init", "-q");
+  quietRepo(git);
   git("add", "-A");
   git("commit", "-q", "-m", "init");
   return { root, bin, empty, home, repo, claude, git };

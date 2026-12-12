@@ -17,6 +17,7 @@ All notable changes to `@invariantly/cli` are recorded here.
 ### Tests
 
 - **A failing repository-unchanged check in the `propose` boundary tests says what changed** ([#105](https://github.com/invariantly-dev/invariantly/pull/105), issue [#104](https://github.com/invariantly-dev/invariantly/issues/104)). Where `propose-boundary.test.ts` compares a hash of the repository before and after a run, a mismatch now lists each path that was added, removed or changed (mode, content). The assertion itself is unchanged. One full-suite run had failed once on the `[INV-19]` crash scenario with no way to see what changed.
+- **The boundary tests no longer see git's background maintenance as a change** ([#106](https://github.com/invariantly-dev/invariantly/pull/106)). The test repositories in the `analyze`, `propose` and runner boundary tests now turn off auto-maintenance and auto-gc (`gc.auto 0`, `gc.autoDetach false`, `maintenance.auto false`, `maintenance.autoDetach false`) before their first commit. Before, maintenance that git started after that commit could still be running when a test took its first repository hash, and the hash after the run then missed `.git/objects/maintenance.lock`. The hashes still cover `.git`. The `git`, `base` and Action tests use the same settings from one shared helper, `packages/cli/test/quiet-git.ts`.
 
 ## 0.0.5 — 2026-12-12
 

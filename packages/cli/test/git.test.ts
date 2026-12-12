@@ -20,6 +20,7 @@ import { deflateSync } from "node:zlib";
 import { isAbsolute, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { diffTrees, GitError, mergeBase, openRepo, readBlob, readCommit, resolveRef, type Repo } from "../src/git.js";
+import { QUIET_GIT_ENV } from "./quiet-git.js";
 
 const SLOW = 120_000;
 
@@ -37,11 +38,7 @@ const env = () => {
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
     GIT_AUTHOR_DATE: date,
     GIT_COMMITTER_DATE: date,
-    GIT_CONFIG_COUNT: "2",
-    GIT_CONFIG_KEY_0: "gc.auto",
-    GIT_CONFIG_VALUE_0: "0",
-    GIT_CONFIG_KEY_1: "maintenance.auto",
-    GIT_CONFIG_VALUE_1: "false",
+    ...QUIET_GIT_ENV,
   };
 };
 

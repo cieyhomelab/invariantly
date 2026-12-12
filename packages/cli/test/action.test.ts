@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 // @ts-expect-error -- plain ESM script without type declarations
 import { main, render } from "../../../action/run.mjs";
+import { QUIET_GIT_ENV } from "./quiet-git.js";
 
 // The GitHub Action (action.yml + action/run.mjs). Tests marked [INV-10] guard: no AI call, no secret, and
 // a job result driven only by coverage (exit 1) or setup errors (exit 2), never by a contract change.
@@ -178,14 +179,8 @@ ln -sfn "$FAKE_CLI" "$prefix/node_modules/@invariantly/cli"
     GIT_AUTHOR_EMAIL: "t@example.invalid",
     GIT_COMMITTER_NAME: "t",
     GIT_COMMITTER_EMAIL: "t@example.invalid",
-    // Newer git starts background auto-maintenance after `git commit`; it creates and deletes
-    // .git/objects/maintenance.lock (and may repack) while the action reads the fixture repo,
-    // which made base.test.ts flaky (ENOENT). Turn it off here too so .git stays still.
-    GIT_CONFIG_COUNT: "2",
-    GIT_CONFIG_KEY_0: "maintenance.auto",
-    GIT_CONFIG_VALUE_0: "false",
-    GIT_CONFIG_KEY_1: "gc.auto",
-    GIT_CONFIG_VALUE_1: "0",
+    // Background maintenance off for every fixture git call (see quiet-git.ts).
+    ...QUIET_GIT_ENV,
   };
   const git =(cwd: string, ...args: string[]) => {
     const r = spawnSync("git", args, { cwd, env: { ...process.env, ...gitEnv }, encoding: "utf8" });

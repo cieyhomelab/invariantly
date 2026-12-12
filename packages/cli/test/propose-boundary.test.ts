@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { RUN_ARGS } from "../dist/runner.js";
 import { expectEnvPassedUnchanged } from "./env-unchanged.js";
+import { quietRepo } from "./quiet-git.js";
 
 // Command-level tests of `invariantly propose` against the built `dist/`, with a fake `claude`
 // (fixtures/fake-claude.mjs) and a harness (fixtures/run-cli.mjs) run under the fs-trace preload.
@@ -83,6 +84,7 @@ function setup(scenario: Record<string, unknown> = {}, options: { registry?: str
     return r.stdout;
   };
   git("init", "-q");
+  quietRepo(git);
   git("add", "-A");
   git("commit", "-q", "-m", "init");
   writeFileSync(join(repo, "notes.txt"), "untracked\n");
