@@ -8,6 +8,7 @@ All notable changes to `@invariantly/cli` are recorded here.
 
 - README shortened to a landing page; the command reference moved to `docs/commands.md`, the agent runner to `docs/agent-runner.md`, the GitHub Action to `docs/github-action.md`, and the full registry example to `docs/format.md`. No behaviour change.
 - README "How it looks" shows a registry link (`tests:` list) as the primary way to link a test, with markers as the alternative (D32). No behaviour change.
+- `invariantly link`: the comment lines at the top of `invariants.links.proposed.yaml` and the matching line in the human output now say to copy only the value of `test`, as a string, into the rule's `tests:` list, and that `reason` stays in the draft for review; the header shows a two-line example. Wording only: the draft's keys, `--json` and the exit codes are unchanged.
 
 ## 0.0.7 — 2026-12-12
 
