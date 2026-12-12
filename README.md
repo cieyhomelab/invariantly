@@ -38,7 +38,7 @@ npx @invariantly/cli check --base main    # also reports whether this branch cha
 
 A test guards a rule when its name, or the name of an enclosing `describe`, carries the rule id in brackets: `it("[INV-02] reports every missing field", …)`. `check` validates the registry first, then scans every `*.test.*` and `*.spec.*` file (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) under the registry's directory, skipping `node_modules`, `dist`, `build`, `coverage` and dot-directories. It reports, in one run, every rule without an active test (a test that is skipped, todo, has no body or sits in a skipped `describe` does not count) and every marker that names a rule not in the registry.
 
-pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.mark.invariant("INV-02")`. `check` reads the markers as text and combines them with vitest markers in one report. See [docs/format.md](docs/format.md#linking-tests-to-rules) for what is supported.
+pytest tests are found too (`test_*.py`, `*_test.py`) and marked with `@pytest.mark.invariant("INV-02")`. `check` reads the markers as text and combines them with vitest markers in one report. See [docs/format.md](docs/format.md#linking-tests-to-rules) for what is supported. To link the tests you already have, see [Linking existing tests to your rules with a coding agent](docs/linking-tests-with-an-agent.md).
 
 `check` only reads files as text: it never runs or imports your tests, writes no file and makes no network or AI call, so it is safe in CI.
 
@@ -114,7 +114,7 @@ The workflow:
 1. Run `invariantly propose` in your repository.
 2. Open `invariants.proposed.yaml`. Add the promises the agent missed, edit or delete the rules you disagree with, and set `status: approved` only for the rules you accept.
 3. With no `invariants.yaml` yet, rename the draft to `invariants.yaml`. With an existing registry, move the approved rules into `invariants.yaml` yourself and delete the draft.
-4. Run `invariantly validate`, then add a test marked `[INV-NN]` for each rule until `invariantly check` passes.
+4. Run `invariantly validate`, then add a test marked `[INV-NN]` for each rule until `invariantly check` passes. To link tests you already have, see [Linking existing tests to your rules with a coding agent](docs/linking-tests-with-an-agent.md).
 
 - **Checks before the agent starts.** In this order: `CI` set (exit `2`, nothing is read); the directory and repository, as for `analyze`; nothing at all may exist at `<root>/invariants.proposed.yaml` (a file, an empty file, a directory or a symbolic link, which is never opened or followed: review it, then move or delete it); the root must be writable; and an existing `invariants.yaml` must be readable and valid (otherwise run `invariantly validate`). Each failure exits `2` before any agent runs.
 - **What is sent where.** Before the agent starts, `propose` prints the same notice as `analyze` to stderr: the agent reads files in the repository and sends their content to the model provider through your own `claude` CLI; you are responsible for staying within your own agreement with the provider. One agent job, never retried, stopped after 15 minutes. It does not run in CI.
